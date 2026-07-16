@@ -1,5 +1,6 @@
 import { TransformerElm } from "./TransformerElm";
 import { Graphics } from "../ui/Graphics";
+import { SimElement } from "./SimElement";
 import { EditInfo } from "./EditInfo";
 import { registerElement } from "./ElementRegistry";
 import { getUnitText, formatPolar, round4 } from "../util/format";
@@ -103,10 +104,19 @@ export class IdealTransformerElm extends TransformerElm {
     if (a.length > 1) this.orientation = ((Math.round(a[1]) % 4) + 4) % 4;
   }
 
+  // No physical iron core: the ideal symbol is just the two coils.
+  protected override drawCore(): void {}
+
   override draw(g: Graphics): void {
     super.draw(g);
-    // Distinguish from the physical transformer with a small centred label.
-    this.drawValues(g, "ideal n=" + round4(this.ratio), 14);
+    // Label always horizontal and BELOW the symbol (never over the coils),
+    // centred on the bounding box regardless of orientation.
+    const bb = this.boundingBox;
+    const label = "ideal n=" + round4(this.ratio);
+    g.setColor(SimElement.valueColor);
+    g.setFontSize(SimElement.valueFontSize);
+    const w = g.measureWidth(label);
+    g.drawString(label, bb.x + bb.width / 2 - w / 2, bb.y + bb.height + SimElement.valueFontSize);
   }
 
   override getInfo(): string[] {

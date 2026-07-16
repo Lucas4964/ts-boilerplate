@@ -260,6 +260,14 @@ export class TransformerElm extends SimElement {
 
   // --- drawing --------------------------------------------------------------
 
+  /** The two central iron-core lines (canonical frame). Overridable so the
+   *  ideal transformer, which has no physical core, can skip them. */
+  protected drawCore(g: Graphics, xL: number, xR: number, yT: number, yB: number): void {
+    const cx = Math.round((xL + xR) / 2);
+    g.drawLine(cx - 3, yT, cx - 3, yB);
+    g.drawLine(cx + 3, yT, cx + 3, yB);
+  }
+
   private drawCoil(g: Graphics, top: Point, bottom: Point, dir: number): void {
     const segs = 32;
     const humps = 4;
@@ -294,10 +302,7 @@ export class TransformerElm extends SimElement {
     this.color(g);
     this.drawCoil(g, this.cposts[0], this.cposts[1], +1); // primary, humps toward center
     this.drawCoil(g, this.cposts[2], this.cposts[3], -1); // secondary
-    // core lines
-    const cx = Math.round((xL + xR) / 2);
-    g.drawLine(cx - 3, yT, cx - 3, yB);
-    g.drawLine(cx + 3, yT, cx + 3, yB);
+    this.drawCore(g, xL, xR, yT, yB);
     // current animation on each winding
     this.curcount1 = this.updateDotCount(this.currents[0], this.curcount1);
     this.curcount2 = this.updateDotCount(this.currents[1], this.curcount2);
