@@ -299,10 +299,13 @@ current unknown, so voltage AND current ratios are exact at any frequency —
 **including DC** (the ideal two-port transforms any waveform; a physical
 transformer would short DC through its magnetizing inductance). With the
 secondary open, `I1 = 0` exactly (no magnetizing current). A tiny internal
-series resistance (1 µΩ, µV-level error) regularises the one genuinely
+series resistance (default 1 µΩ, µV-level error) regularises the one genuinely
 degenerate topology — a **Δ–Δ bank** of pure ideal constraints, whose delta
 circulating current is physically indeterminate — so banks of any connection
-(Y-Y, Y-Δ, Δ-Y, **Δ-Δ**) solve without singular matrices. Use the physical
+(Y-Y, Y-Δ, Δ-Y, **Δ-Δ**) solve without singular matrices. That resistance is an
+editable property (**Internal Series Resistance**), so you can push it lower
+(e.g. `1e-9`) on topologies that don't need the regularisation, or keep the safe
+default. Use the physical
 `Transformer` when you want magnetizing/leakage effects; use the ideal one for
 clean textbook ratios and effortless banks.
 

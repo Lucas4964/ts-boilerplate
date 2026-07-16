@@ -18,15 +18,20 @@ import type { SimulationManager } from "../core/SimulationManager";
 // the ideal two-port's definition; a physical transformer would short DC
 // through its magnetizing inductance instead).
 //
-// Robustness: a tiny internal series resistance RSER on the constraint row
-// (V1 − n·V2 = RSER·j) breaks the row-dependency degeneracy of closed ideal
+// Robustness: a tiny internal series resistance rser on the constraint row
+// (V1 − n·V2 = rser·j) breaks the row-dependency degeneracy of closed ideal
 // constraint loops — notably a Δ–Δ bank, where the three pure constraints sum
 // to the identity 0 = 0 (the delta circulating current is physically
-// indeterminate without leakage). With RSER every topology solves; the error
-// is at the µV level, invisible at the app's 4-decimal display.
-const RSER = 1e-6;
+// indeterminate without leakage). With rser every topology solves; the error
+// is at the µV level, invisible at the app's 4-decimal display. It is exposed
+// as an editable field so the user can push it lower (e.g. 1e-9) for topologies
+// that don't need the regularization, or keep the safe 1 µΩ default.
+const DEFAULT_RSER = 1e-6;
 
 export class IdealTransformerElm extends TransformerElm {
+  // Internal series resistance on the constraint row (default 1 µΩ). User-tunable.
+  protected rser = DEFAULT_RSER;
+
   override getType(): string {
     return "IdealTransformerElm";
   }
@@ -47,12 +52,12 @@ export class IdealTransformerElm extends TransformerElm {
     sim.stampMatrix(this.nodes[1], vn, -1);
     sim.stampMatrix(this.nodes[2], vn, -n);
     sim.stampMatrix(this.nodes[3], vn, n);
-    // Constraint row: V1 − n·V2 = RSER·j.
+    // Constraint row: V1 − n·V2 = rser·j.
     sim.stampMatrix(vn, this.nodes[0], 1);
     sim.stampMatrix(vn, this.nodes[1], -1);
     sim.stampMatrix(vn, this.nodes[2], -n);
     sim.stampMatrix(vn, this.nodes[3], n);
-    sim.stampMatrix(vn, vn, -RSER);
+    sim.stampMatrix(vn, vn, -this.rser);
   }
 
   override stampPhasor(sim: SimulationManager): void {
@@ -68,7 +73,7 @@ export class IdealTransformerElm extends TransformerElm {
     sim.stampMatrixC(vn, this.nodes[1], one.neg());
     sim.stampMatrixC(vn, this.nodes[2], nc.neg());
     sim.stampMatrixC(vn, this.nodes[3], nc);
-    sim.stampMatrixC(vn, vn, new Complex(-RSER, 0));
+    sim.stampMatrixC(vn, vn, new Complex(-this.rser, 0));
   }
 
   // No companion model: nothing to refresh per step.
@@ -87,21 +92,27 @@ export class IdealTransformerElm extends TransformerElm {
   }
   override calculateCurrentPhasor(): void {}
 
-  // Single edit field: the turns ratio (full precision, like the coupling).
+  // Two edit fields: the turns ratio and the internal series resistance (both
+  // full precision — rser is tiny, e.g. 1e-6 or 1e-9, and must not round away).
   override getEditInfo(n: number): EditInfo | null {
     if (n === 0) return EditInfo.precise("Turns Ratio (N1:N2)", this.ratio);
+    if (n === 1) return EditInfo.precise("Internal Series Resistance (Ω)", this.rser);
     return null;
   }
   override setEditValue(n: number, value: number): void {
     if (n === 0 && value > 0) this.ratio = value;
+    // rser must stay strictly positive: it is the term that regularizes the
+    // singular constraint loops, so 0 would reintroduce the singular matrix.
+    if (n === 1 && value > 0) this.rser = value;
   }
 
   override getDumpAttributes(): number[] {
-    return [this.ratio, this.orientation];
+    return [this.ratio, this.orientation, this.rser];
   }
   override applyDumpAttributes(a: number[]): void {
     if (a.length > 0) this.ratio = a[0];
     if (a.length > 1) this.orientation = ((Math.round(a[1]) % 4) + 4) % 4;
+    if (a.length > 2 && a[2] > 0) this.rser = a[2];
   }
 
   // No physical iron core: the ideal symbol is just the two coils.
