@@ -260,15 +260,46 @@ export class TransformerElm extends SimElement {
 
   // --- drawing --------------------------------------------------------------
 
-  /** The two central iron-core lines (canonical frame). Overridable so the
-   *  ideal transformer, which has no physical core, can skip them. */
-  protected drawCore(g: Graphics, xL: number, xR: number, yT: number, yB: number): void {
-    const cx = Math.round((xL + xR) / 2);
-    g.drawLine(cx - 3, yT, cx - 3, yB);
-    g.drawLine(cx + 3, yT, cx + 3, yB);
+  /** The two central iron-core lines, drawn in WORLD space between the two
+   *  windings and parallel to the winding axis. Overridable so the ideal
+   *  transformer, which has no physical core, can skip them. */
+  protected drawCore(g: Graphics, posts: Point[]): void {
+    // Midpoint between the two windings, and the winding-axis unit + perpendicular.
+    const pMid = { x: (posts[0].x + posts[1].x) / 2, y: (posts[0].y + posts[1].y) / 2 };
+    const sMid = { x: (posts[2].x + posts[3].x) / 2, y: (posts[2].y + posts[3].y) / 2 };
+    const cx = (pMid.x + sMid.x) / 2;
+    const cy = (pMid.y + sMid.y) / 2;
+    const ax = posts[1].x - posts[0].x;
+    const ay = posts[1].y - posts[0].y;
+    const len = Math.hypot(ax, ay);
+    if (len === 0) return;
+    const ux = ax / len;
+    const uy = ay / len;
+    const px = uy; // perpendicular (uy, -ux): the "toward-secondary" side
+    const py = -ux;
+    const h = len / 2;
+    for (const s of [-3, 3]) {
+      g.drawLine(
+        Math.round(cx + px * s - ux * h),
+        Math.round(cy + py * s - uy * h),
+        Math.round(cx + px * s + ux * h),
+        Math.round(cy + py * s + uy * h),
+      );
+    }
   }
 
+  /** One winding's coil, drawn directly between its two WORLD posts so the coil
+   *  ends coincide with the terminals at any orientation. `dir` (+1 primary,
+   *  −1 secondary) points the humps toward the other winding. */
   private drawCoil(g: Graphics, top: Point, bottom: Point, dir: number): void {
+    const dx = bottom.x - top.x;
+    const dy = bottom.y - top.y;
+    const len = Math.hypot(dx, dy);
+    if (len === 0) return;
+    const ux = dx / len;
+    const uy = dy / len;
+    const px = uy; // perpendicular (uy, -ux): same "toward-center" side as the old canonical +x
+    const py = -ux;
     const segs = 32;
     const humps = 4;
     const amp = 8 * dir;
@@ -277,44 +308,42 @@ export class TransformerElm extends SimElement {
     for (let i = 0; i <= segs; i++) {
       const f = i / segs;
       const off = Math.abs(Math.sin(f * humps * Math.PI)) * amp;
-      xs.push(Math.round(top.x + off));
-      ys.push(Math.round(top.y + (bottom.y - top.y) * f));
+      xs.push(Math.round(top.x + ux * (len * f) + px * off));
+      ys.push(Math.round(top.y + uy * (len * f) + py * off));
     }
     g.drawPolyline(xs, ys, xs.length);
   }
 
   override draw(g: Graphics): void {
-    // Draw the symbol in its CANONICAL (horizontal) frame inside a canvas
-    // rotation, so the existing coil/core/star code is reused verbatim for any
-    // orientation. The engine-facing posts (this.posts) are already rotated.
-    const xL = this.cposts[0].x;
-    const xR = this.cposts[2].x;
-    const yT = this.cposts[0].y;
-    const yB = this.cposts[1].y;
-    // Selection bbox uses the rotated posts (world space), before the transform.
-    this.setBbox(this.posts[0].x, this.posts[0].y, this.posts[3].x, this.posts[3].y, 10);
-    const ccx = Math.round((xL + xR) / 2 / GRID) * GRID;
-    const ccy = Math.round((yT + yB) / 2 / GRID) * GRID;
-    g.save();
-    g.translate(ccx, ccy);
-    g.rotate((this.orientation * Math.PI) / 2);
-    g.translate(-ccx, -ccy);
+    // Draw the symbol directly between the engine-facing WORLD posts, in a frame
+    // aligned to each winding's real axis (same idiom as InductorElm.draw). This
+    // keeps coil ends glued to the terminals at every orientation and box size,
+    // instead of reconstructing geometry in a canonical frame and rotating it.
+    const p = this.posts;
+    this.setBbox(p[0].x, p[0].y, p[3].x, p[3].y, 10);
     this.color(g);
-    this.drawCoil(g, this.cposts[0], this.cposts[1], +1); // primary, humps toward center
-    this.drawCoil(g, this.cposts[2], this.cposts[3], -1); // secondary
-    this.drawCore(g, xL, xR, yT, yB);
+    this.drawCoil(g, p[0], p[1], +1); // primary, humps toward center
+    this.drawCoil(g, p[2], p[3], -1); // secondary
+    this.drawCore(g, p);
     // current animation on each winding
     this.curcount1 = this.updateDotCount(this.currents[0], this.curcount1);
     this.curcount2 = this.updateDotCount(this.currents[1], this.curcount2);
-    this.drawDots(g, this.cposts[0], this.cposts[1], this.curcount1);
-    this.drawDots(g, this.cposts[2], this.cposts[3], this.curcount2);
+    this.drawDots(g, p[0], p[1], this.curcount1);
+    this.drawDots(g, p[2], p[3], this.curcount2);
     // Dot-convention markers ("*") on the (+) reference terminals: primary post 0
-    // (top-left) and secondary post 2 (top-right), nudged inward toward the core
-    // so they sit beside the coil rather than on the post. V1/V2 are measured
+    // and secondary post 2, nudged along the winding axis and inward toward the
+    // core so they sit beside the coil rather than on the post. V1/V2 are measured
     // dot→undotted, so these show why the reported sign comes out as it does.
-    this.drawRefStar(g, xL + 7, yT + 6);
-    this.drawRefStar(g, xR - 7, yT + 6);
-    g.restore();
+    // Kept upright (drawn in world space) so they stay legible at any orientation.
+    const ax = p[1].x - p[0].x;
+    const ay = p[1].y - p[0].y;
+    const alen = Math.hypot(ax, ay) || 1;
+    const ux = ax / alen;
+    const uy = ay / alen;
+    const px = uy; // perpendicular toward secondary
+    const py = -ux;
+    this.drawRefStar(g, Math.round(p[0].x + ux * 8 + px * 7), Math.round(p[0].y + uy * 8 + py * 7));
+    this.drawRefStar(g, Math.round(p[2].x + ux * 8 - px * 7), Math.round(p[2].y + uy * 8 - py * 7));
     this.drawPosts(g); // real (rotated) post markers, in world space
   }
 
