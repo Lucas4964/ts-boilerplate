@@ -8,6 +8,10 @@ import { Complex } from "../core/Complex";
 import type { SimulationManager } from "../core/SimulationManager";
 
 const GRID = 16; // mirror Simulator.gridSize; keeps rotated posts grid-aligned
+// Coil body length, mirroring InductorElm's calcLeads(32): the windings are drawn
+// with the SAME symbol as an inductor (tangent semicircles + straight leads), so
+// the body is a fixed length centred on the winding and the leads take the rest.
+const COIL_BODY = 32;
 
 // Transformer = two magnetically-coupled inductors, modelled exactly like SPICE
 // (ngspice mut/ind): the *branch-current* (impedance) formulation. Each winding
@@ -277,7 +281,7 @@ export class TransformerElm extends SimElement {
     const uy = ay / len;
     const px = uy; // perpendicular (uy, -ux): the "toward-secondary" side
     const py = -ux;
-    const h = len / 2;
+    const h = Math.min(COIL_BODY, len) / 2; // match the coil body, not the full span
     for (const s of [-3, 3]) {
       g.drawLine(
         Math.round(cx + px * s - ux * h),
@@ -288,30 +292,43 @@ export class TransformerElm extends SimElement {
     }
   }
 
-  /** One winding's coil, drawn directly between its two WORLD posts so the coil
-   *  ends coincide with the terminals at any orientation. `dir` (+1 primary,
-   *  −1 secondary) points the humps toward the other winding. */
+  /** One winding, drawn between its two WORLD posts with the SAME symbol as an
+   *  inductor: straight leads into a fixed-length body of tangent semicircles
+   *  (Falstad's drawCoil, as ported in InductorElm.draw). The leads run all the
+   *  way to the posts, so the terminals stay glued at any orientation. `dir`
+   *  (+1 primary, −1 secondary) mirrors the humps toward the other winding. */
   private drawCoil(g: Graphics, top: Point, bottom: Point, dir: number): void {
     const dx = bottom.x - top.x;
     const dy = bottom.y - top.y;
-    const len = Math.hypot(dx, dy);
-    if (len === 0) return;
-    const ux = dx / len;
-    const uy = dy / len;
-    const px = uy; // perpendicular (uy, -ux): same "toward-center" side as the old canonical +x
-    const py = -ux;
-    const segs = 32;
-    const humps = 4;
-    const amp = 8 * dir;
-    const xs: number[] = [];
-    const ys: number[] = [];
-    for (let i = 0; i <= segs; i++) {
-      const f = i / segs;
-      const off = Math.abs(Math.sin(f * humps * Math.PI)) * amp;
-      xs.push(Math.round(top.x + ux * (len * f) + px * off));
-      ys.push(Math.round(top.y + uy * (len * f) + py * off));
+    const span = Math.hypot(dx, dy);
+    if (span === 0) return;
+    const ux = dx / span;
+    const uy = dy / span;
+    // Carve the body out of the middle, exactly as calcLeads(32) does for R/L/C.
+    const body = Math.min(COIL_BODY, span);
+    const off = (span - body) / 2;
+    const ax = Math.round(top.x + ux * off);
+    const ay = Math.round(top.y + uy * off);
+    const bx = Math.round(top.x + ux * (off + body));
+    const by = Math.round(top.y + uy * (off + body));
+    g.drawLine(top.x, top.y, ax, ay); // leads
+    g.drawLine(bx, by, bottom.x, bottom.y);
+
+    g.save();
+    g.setLineCap("round");
+    // Local frame along the winding axis. The `dir` factor flips the local y
+    // axis (determinant = dir), which mirrors the humps toward the core.
+    g.transform(ux, uy, -uy * dir, ux * dir, ax, ay);
+    const ctx = g.ctx;
+    const loopCt = Math.ceil(body / 11);
+    for (let loop = 0; loop < loopCt; loop++) {
+      ctx.beginPath();
+      ctx.moveTo((body * loop) / loopCt, 0);
+      ctx.arc((body * (loop + 0.5)) / loopCt, 0, body / (2 * loopCt), Math.PI, Math.PI * 2);
+      ctx.lineTo((body * (loop + 1)) / loopCt, 0);
+      ctx.stroke();
     }
-    g.drawPolyline(xs, ys, xs.length);
+    g.restore();
   }
 
   override draw(g: Graphics): void {
