@@ -398,7 +398,6 @@ export class SimulationManager {
    */
   private solvePhasorNewton(n: number, loads: PowerControl[]): void {
     const N = loads.length;
-    const getV = (): number[] => loads.map((l) => l.getControlV());
     const setV = (v: number[]): void => loads.forEach((l, i) => l.setControlV(v[i]));
     /** Solve at `v` and return the residual, or null if the matrix went singular. */
     const residualAt = (v: number[]): number[] | null => {
@@ -408,16 +407,21 @@ export class SimulationManager {
     };
     const norm = (r: number[]): number => Math.sqrt(r.reduce((s, x) => s + x * x, 0));
 
-    // Start from the previous operating point where there is one; any load with
-    // no history is seeded from the open-circuit voltage (a solve with all the
-    // controls "open"), which lands in the stable root's basin.
-    let v = getV();
-    if (v.some((x) => !(x > V_CONTROL_MIN))) {
-      setV(v.map(() => OPEN_CONTROL_V));
-      if (!this.stampAndSolvePhasor(n)) return;
-      const open = loads.map((l) => l.solvedV());
-      v = v.map((x, i) => (x > V_CONTROL_MIN ? x : Math.max(open[i], V_CONTROL_MIN)));
-    }
+    // ALWAYS seed from the open-circuit operating point — one solve with every
+    // control "open". A constant-power load has TWO solutions (the physical
+    // high-voltage/low-current branch and a low-voltage/high-current collapse),
+    // and open circuit is in the physical branch's basin.
+    //
+    // Deliberately NOT a warm start from the previous solve: that made the
+    // answer depend on how the user got there. Once a load collapsed for any
+    // reason (e.g. a power briefly set above the transferable maximum), the
+    // stale operating point pinned every later solve to the collapse branch —
+    // where the Y_MAX clamp flattens the Jacobian, so Newton could never climb
+    // back out. Seeding fresh each time makes the result a function of the
+    // circuit alone, at the cost of one extra linear solve.
+    setV(loads.map(() => OPEN_CONTROL_V));
+    if (!this.stampAndSolvePhasor(n)) return;
+    let v = loads.map((l) => Math.max(l.solvedV(), V_CONTROL_MIN));
 
     let R = residualAt(v);
     if (R === null) return;

@@ -413,6 +413,16 @@ panel (V, I, P, Q, actual PF, `Z eq`, `Y eq`).
 - **Beyond the physical limit** (`P > Voc²/4R`) no real solution exists. The
   control **saturates** at `|Z| = 1 µΩ` — a graceful collapse, flagged in the
   info panel — instead of stopping the simulation.
+- **Seeded from open circuit, every solve.** A constant-power load has *two*
+  solutions — the physical high-voltage/low-current branch and a
+  low-voltage/high-current collapse — and the open-circuit point lies in the
+  physical one's basin. The Newton driver deliberately does **not** warm-start
+  from the previous solve: that made the answer depend on how you got there, and
+  once a load had collapsed (say a power briefly set above the transferable
+  maximum) the stale operating point pinned every later solve to the collapse
+  branch, where the `Y` clamp flattens the Jacobian so Newton could never climb
+  back out. Re-seeding costs one extra linear solve and makes the result a
+  function of the circuit alone.
 - It is **phasor-only** (P and PF are AC steady-state quantities): the menu item
   is disabled in transient mode, where the element is an open circuit.
 

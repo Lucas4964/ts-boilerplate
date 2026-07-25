@@ -62,8 +62,10 @@ export class ControlledImpedanceElm extends SimElement {
 
   private yUsed: Complex = Complex.ZERO; // admittance actually stamped
   /** Newton unknown (see PowerControl): the |V| this element assumes when it
-   *  stamps. Owned by the phasor solve's Newton driver, and deliberately kept
-   *  across re-analyses so the next solve can warm-start from it. */
+   *  stamps. Owned by the phasor solve's Newton driver, which re-seeds it from
+   *  the open-circuit point on every solve — it is NOT carried over. Warm
+   *  starting used to pin the solver on the collapse branch once a load had
+   *  collapsed for any reason, and made the answer depend on edit history. */
   private controlV = 0;
   private saturated = false;
   private notConverged = false;
@@ -120,7 +122,6 @@ export class ControlledImpedanceElm extends SimElement {
 
   override powerControl(): PowerControl {
     return {
-      getControlV: () => this.controlV,
       setControlV: (v: number) => {
         this.controlV = v;
       },

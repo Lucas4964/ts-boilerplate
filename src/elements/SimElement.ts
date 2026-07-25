@@ -34,8 +34,10 @@ export type CurrentSensePhasor =
  * collapses onto the heaviest phase. Hence the Newton driver in solvePhasor.
  */
 export interface PowerControl {
-  /** The Newton unknown: the |V| this element currently assumes when stamping. */
-  getControlV(): number;
+  /** The Newton unknown: the |V| this element assumes when it stamps. Written
+   *  by the solver only — it is seeded fresh from the open-circuit point on
+   *  every solve, never carried over, so the answer depends on the circuit and
+   *  not on how the user got there. */
   setControlV(v: number): void;
   /** The |V| the last solve actually produced across the element. */
   solvedV(): number;
