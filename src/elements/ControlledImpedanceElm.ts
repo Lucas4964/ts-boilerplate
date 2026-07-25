@@ -233,8 +233,11 @@ export class ControlledImpedanceElm extends SimElement {
     // Two very different failures, deliberately worded apart: a real physical
     // limit vs. the solver not finding an operating point that does exist.
     if (this.notConverged) {
-      lines.push("⚠ Load flow did not converge — an ISOLATED star point with unbalanced");
-      lines.push("   powers is degenerate (double root). Ground the star point.");
+      // Both causes reach here — at the maximum-transfer nose the Jacobian is
+      // singular (double root), and so is a floating star point. Don't guess.
+      lines.push("⚠ Load flow did not converge — the point shown is the best reached.");
+      lines.push("   Either P is at/above the maximum transferable power, or an isolated");
+      lines.push("   star point made the solution degenerate (try grounding it).");
     } else if (this.saturated) {
       // Deliberately does NOT assert a single cause: the clamp is reached both by
       // a genuine transfer limit and by the degenerate collapse of a floating
