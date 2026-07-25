@@ -420,14 +420,23 @@ panel (V, I, P, Q, actual PF, `Z eq`, `Y eq`).
 solution is a double root, even a modest unbalance moves the neutral a lot: three
 wye loads of 100/110/95 W on 220 V settle at `Vn = 43.6 V`, and 100/150/80 W at
 `Vn = 87.4 V` with phase voltages of 147/241/297 V (verified against the
-closed-form quadratic). That is real physics, not an artefact, and such a
-configuration can have **more than one valid operating point** — the solver
-reports the one Newton reaches from its starting guess. With a **strong**
-unbalance the true operating point is itself a near-collapse, and the solver may
-land on the clamped collapse instead; alternative starting guesses were tested
-and do not help. When any load reports the collapse warning, **ground the star
-point** — that pins `Vn = 0`, removes the degenerate mode entirely, and each
-phase becomes an independent, well-conditioned problem.
+closed-form quadratic). That is real physics, not an artefact.
+
+Such a configuration also has **two** valid solutions (for 100/150/80 W:
+`Vn = 87.41` and `Vn = 104.79`, both exact to ~1e-14), and *neither* is the
+"true" one: linearising the load-control dynamics `τ·dv/dt = F(v) − v` at each,
+the two non-trivial eigenvalues **sum to exactly 2** — a structural identity,
+`trace = 2.000000` across every power vector tested — so they can never both be
+below 1, and both solutions turn out to share the *same* eigenvalue pair
+(1.73, 0.27 for that case; the balanced case sits on the boundary at 1, 1). An
+isolated star point feeding constant-power loads therefore has **no dynamically
+stable operating point** — which is why real installations ground it, and why
+the solver can only report *an* algebraic solution rather than *the* answer.
+With a **strong** unbalance the true operating point is itself a near-collapse
+and the solver may land on the clamped collapse instead; alternative starting
+guesses were tested and do not help. When any load reports the collapse warning,
+**ground the star point** — that pins `Vn = 0`, removes the degenerate mode
+entirely, and each phase becomes an independent, well-conditioned problem.
 
 Validated: `100 V` straight across a `1 kW, PF 1` load → exactly `P = 1 kW`,
 `Q = 0`; with `R = 1 Ω` in series it converges to `V = 88.729833`, the closed-form

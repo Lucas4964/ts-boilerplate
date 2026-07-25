@@ -24,23 +24,33 @@ import type { SimulationManager } from "../core/SimulationManager";
 // Phasor magnitudes are read as RMS, so V·conj(I) *is* the true complex power —
 // no ½ factor, and the figure agrees with the app's own S display.
 //
-// WHY THIS NEEDS NO SOLVER CHANGES (unlike a nonlinear I = P/V load): Y depends
-// on |V| which depends on Y — a fixed point, but the element itself stays a
-// plain linear admittance stamp. The iteration rides the engine's EXISTING
-// `phasorDirty` flag: stampPhasor() reads |V| from the previous solve, stamps
-// the updated Y, and asks for another solve while the operating point is still
-// moving (UIManager re-solves each frame while dirty). `nonLinear()` stays
-// false, so the linear fast path is untouched.
+// Y depends on |V| which depends on Y — a fixed point. The element itself stays
+// a plain linear admittance stamp: it stamps purely from its control variable
+// (`controlV`) and never re-reads its own solution, so `stampPhasor` is a pure
+// function and `nonLinear()` stays false (the transient fast path is untouched).
+// The iteration is owned by the phasor solve's Newton driver via powerControl().
 //
-// Convergence: for a Thévenin source (Voc, R) at PF = 1 the iteration is
-// V←Voc·V²/(V²+RP), whose fixed point is V² − Voc·V + RP = 0 and whose
-// derivative there is 2RP/(Voc·V*) — strictly < 1 across the whole feasible
-// range, reaching 1 only at the maximum-transferable-power point P = Voc²/4R.
-// So plain iteration converges monotonically; it only slows near that limit.
+// Successive substitution (re-stamping Y from the previous solve) was tried and
+// is NOT viable in general: when the star point of a wye floats, the balanced
+// solution is a DOUBLE root — d/dVn of Σ Sᵢ/(Vᵢ − Vn) is zero there — so the
+// substitution map has gain exactly 1 in the neutral-shift mode. It never
+// contracts, and the neutral collapses onto the heaviest phase; relaxation
+// cannot fix an eigenvalue of 1. See SimulationManager.solvePhasorNewton.
 //
-// Beyond that limit no real solution exists (voltage collapse). Rather than
-// failing, the control SATURATES at |Y| = Y_MAX, reports `saturated`, and the
-// simulation keeps running.
+// That same Jacobian doubles as a PHYSICAL stability test: modelling the load's
+// control as a lag, τ·dv/dt = F(v) − v, an operating point is stable iff the
+// substitution map's eigenvalues have real part < 1. For an isolated star point
+// the test always fails: its two non-trivial eigenvalues sum to exactly 2
+// (trace = 2.000000, measured across many power vectors), so they can never both
+// be < 1 — the balanced case sits right on the boundary at (1, 1). Worse, BOTH
+// algebraic solutions of an unbalanced isolated wye carry the SAME eigenvalue
+// pair, so neither is "the" physical one: the configuration simply has no stable
+// operating point. Grounding the star point pins Vn = 0, decouples the phases,
+// and removes the mode — which is why grounding always fixes it.
+//
+// When P is beyond the maximum transferable power no real solution exists. The
+// control then SATURATES at |Y| = Y_MAX (a graceful collapse) and reports it,
+// rather than stopping the simulation.
 const Y_OPEN = 1e-9; // "not initialised yet": near-open, so a solve returns Voc
 const Y_MAX = 1e6; // saturation clamp (|Z| ≥ 1 µΩ) — graceful voltage collapse
 const V_EPS = 1e-9; // control voltage below this = not initialised
