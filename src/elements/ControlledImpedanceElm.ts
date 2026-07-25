@@ -41,12 +41,13 @@ import type { SimulationManager } from "../core/SimulationManager";
 // Beyond that limit no real solution exists (voltage collapse). Rather than
 // failing, the control SATURATES at |Y| = Y_MAX, reports `saturated`, and the
 // simulation keeps running.
-const Y_OPEN = 1e-9; // bootstrap: near-open, so the first solve returns Voc
+const Y_OPEN = 1e-9; // cold start: near-open, so the first solve returns Voc
 const Y_MAX = 1e6; // saturation clamp (|Z| ≥ 1 µΩ) — graceful voltage collapse
-const V_EPS = 1e-9; // |V| below this = "no operating point yet"
+const V_EPS = 1e-9; // |V| below this = "no operating point in this solve"
 const V_TOL = 1e-9; // relative |V| change counted as still moving
 const BIG_MOVE = 0.01; // relative jump that means "the circuit changed", not fine tuning
 const MAX_PASSES = 400; // budget for the slow tail, so we never re-solve forever
+const MAX_COLD_STARTS = 3; // dead/floating node: stop re-solving instead of spinning
 
 export class ControlledImpedanceElm extends SimElement {
   power = 1000; // target active power P (W)
@@ -54,9 +55,11 @@ export class ControlledImpedanceElm extends SimElement {
   lagging = true; // true = inductive (current lags), false = capacitive
 
   private yUsed: Complex = Complex.ZERO; // admittance actually stamped
+  /** The control system's MEMORY: last operating-point |V|. Deliberately kept
+   *  across re-analyses (see bindMeasurement) so the loop can warm-start. */
   private vmagLast = 0;
-  private bootstrapped = false;
   private passes = 0;
+  private coldStarts = 0;
   private saturated = false;
 
   override getType(): string {
@@ -81,6 +84,29 @@ export class ControlledImpedanceElm extends SimElement {
     return this.lagging ? q : -q;
   }
 
+  /** Y = (P − jQ)/|V|² at the given operating-point magnitude, clamped to Y_MAX
+   *  so an infeasible P collapses gracefully instead of diverging. Sets
+   *  {@link saturated} as a side effect. */
+  private admittanceFor(vmag: number): Complex {
+    const y = new Complex(this.power, -this.reactivePower()).scale(1 / (vmag * vmag));
+    const ymag = y.abs();
+    this.saturated = ymag > Y_MAX;
+    return this.saturated ? y.scale(Y_MAX / ymag) : y;
+  }
+
+  /**
+   * Called by analyzeCircuit() on every element after every re-analysis — which
+   * is also where allocNodes() has just zeroed voltsPhasor. Re-arm the per-solve
+   * bookkeeping so the control loop always gets a fresh budget, but KEEP
+   * `vmagLast`: it is the control memory that lets stampPhasor warm-start
+   * instead of falling back to the open-circuit guess.
+   */
+  override bindMeasurement(_elmList: SimElement[]): void {
+    this.passes = 0;
+    this.coldStarts = 0;
+    this.saturated = false;
+  }
+
   // --- transient: this element is phasor-only, so it stamps nothing (open) ---
   override stamp(_sim: SimulationManager): void {}
   override calculateCurrent(): void {
@@ -90,36 +116,45 @@ export class ControlledImpedanceElm extends SimElement {
   // --- phasor: the self-tuning admittance ------------------------------------
 
   override stampPhasor(sim: SimulationManager): void {
-    const vmag = this.voltsPhasor[0].sub(this.voltsPhasor[1]).abs();
+    const measured = this.voltsPhasor[0].sub(this.voltsPhasor[1]).abs();
 
-    // No operating point yet: stamp near-open so the solve hands back the
-    // open-circuit voltage, which lands us in the STABLE (high-V, low-I) root's
-    // basin — the load flow answer, not the collapsed one.
-    if (vmag < V_EPS) {
+    // EVERY re-analysis zeroes voltsPhasor (allocNodes), so the first solve after
+    // one always reads |V| = 0. That pass carries no operating point, and the
+    // control loop MUST get another one — this is the trigger asymmetry that
+    // used to freeze the element (a mode toggle re-solved without zeroing, which
+    // is why toggling transient↔phasor "fixed" it by hand).
+    if (measured < V_EPS) {
+      if (this.vmagLast > V_EPS) {
+        // Warm start: re-stamp from memory — the same escape the mode toggle
+        // performed manually, now automatic. The solve comes back on point.
+        const yWarm = this.admittanceFor(this.vmagLast);
+        this.yUsed = yWarm;
+        sim.stampAdmittance(this.nodes[0], this.nodes[1], yWarm);
+        sim.phasorDirty = true; // one pass to confirm/refine the operating point
+        return;
+      }
+      // Genuine cold start: near-open, so the solve hands back the open-circuit
+      // voltage and we land in the STABLE (high-V, low-I) root's basin.
       this.yUsed = new Complex(Y_OPEN, 0);
       this.saturated = false;
       sim.stampAdmittance(this.nodes[0], this.nodes[1], this.yUsed);
-      this.vmagLast = vmag;
-      if (!this.bootstrapped) {
-        this.bootstrapped = true;
-        this.passes = 0;
-        sim.phasorDirty = true; // one more pass to pick up the open-circuit voltage
+      // Bounded, so a dead/floating node settles instead of re-solving forever.
+      if (this.coldStarts < MAX_COLD_STARTS) {
+        this.coldStarts++;
+        sim.phasorDirty = true;
       }
       return;
     }
 
-    // Y = (P − jQ)/|V|², clamped so an infeasible P collapses gracefully.
-    let y = new Complex(this.power, -this.reactivePower()).scale(1 / (vmag * vmag));
-    const ymag = y.abs();
-    this.saturated = ymag > Y_MAX;
-    if (this.saturated) y = y.scale(Y_MAX / ymag);
+    const vmag = measured;
+    const y = this.admittanceFor(vmag);
     this.yUsed = y;
     sim.stampAdmittance(this.nodes[0], this.nodes[1], y);
 
     // Control loop: keep re-solving while the operating point is still moving.
     const rel = Math.abs(vmag - this.vmagLast) / Math.max(vmag, 1e-30);
     this.vmagLast = vmag;
-    this.bootstrapped = true;
+    this.coldStarts = 0; // we have a live operating point again
     if (rel > BIG_MOVE) this.passes = 0; // a real change: refresh the budget
     if (rel > V_TOL) {
       if (this.passes < MAX_PASSES) {
@@ -138,9 +173,9 @@ export class ControlledImpedanceElm extends SimElement {
   override reset(): void {
     super.reset();
     this.yUsed = Complex.ZERO;
-    this.vmagLast = 0;
-    this.bootstrapped = false;
+    this.vmagLast = 0; // a full reset also clears the control memory
     this.passes = 0;
+    this.coldStarts = 0;
     this.saturated = false;
   }
 
