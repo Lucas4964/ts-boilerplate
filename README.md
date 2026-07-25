@@ -394,24 +394,40 @@ panel (V, I, P, Q, actual PF, `Z eq`, `Y eq`).
 
 - **Phasor magnitudes are read as RMS**, so `V·conj(I)` *is* the true complex
   power — no ½ factor, and the number agrees with the app's own `S` display.
-- **No solver changes.** `Y` depends on `|V|` which depends on `Y` — a fixed
-  point — but the element itself stays a plain linear admittance stamp
-  (`nonLinear()` is false, so the linear fast path is untouched). The control
-  loop rides the existing `phasorDirty` flag: `stampPhasor()` reads `|V|` from
-  the previous solve, stamps the updated `Y`, and requests another solve while
-  the operating point is still moving. It settles over a few frames — literally
-  an impedance adjusting itself.
-- **Why plain iteration suffices:** for a Thévenin source `(Voc, R)` at `PF = 1`
-  the map is `V ← Voc·V²/(V² + RP)`, fixed point `V² − Voc·V + RP = 0`, with
-  derivative `2RP/(Voc·V*)` there — strictly `< 1` across the whole feasible
-  range, reaching 1 only at the maximum-transferable-power point `P = Voc²/4R`.
-  No Newton-Raphson needed. A near-open first pass puts the iteration in the
-  **stable** (high-V) root's basin.
+- **Solved by Newton, not by substitution.** `Y` depends on `|V|` which depends
+  on `Y` — a fixed point. Because `Y = (P − jQ)/|V|²` fixes the *direction* of Y
+  and only scales it, each load contributes exactly **one real unknown** (its
+  assumed `|V|`), so `solvePhasor` drives them all with a small real **N×N
+  Newton** (numeric Jacobian, backtracking line search, the complex network solve
+  used as a black box). Elements expose this through `powerControl()`; everything
+  else returns null and keeps the ordinary single-solve path.
+- **Why successive substitution is not enough.** Re-stamping `Y` from the last
+  solve works for a single load (for a Thévenin source the map
+  `V ← Voc·V²/(V² + RP)` has derivative `2RP/(Voc·V*) < 1`), but it **fails
+  structurally when the star point floats**: there the balanced solution is a
+  **double root** (`d/dVn Σ Sᵢ/(Vᵢ − Vn) = 0`), so the substitution map has gain
+  exactly **1** in the neutral-shift mode. It never contracts, and the neutral
+  collapses onto the heaviest phase. Relaxation cannot fix an eigenvalue of 1;
+  Newton converges quadratically (measured: 6 iterations, residual
+  `52 → 2 → 6e-3 → 2e-13`).
 - **Beyond the physical limit** (`P > Voc²/4R`) no real solution exists. The
-  control **saturates** at `|Z| = 1 µΩ` — a graceful voltage collapse, flagged in
-  the info panel — instead of stopping the simulation.
+  control **saturates** at `|Z| = 1 µΩ` — a graceful collapse, flagged in the
+  info panel — instead of stopping the simulation.
 - It is **phasor-only** (P and PF are AC steady-state quantities): the menu item
   is disabled in transient mode, where the element is an open circuit.
+
+**Isolated (ungrounded) star points — known limitation.** Because the balanced
+solution is a double root, even a modest unbalance moves the neutral a lot: three
+wye loads of 100/110/95 W on 220 V settle at `Vn = 43.6 V`, and 100/150/80 W at
+`Vn = 87.4 V` with phase voltages of 147/241/297 V (verified against the
+closed-form quadratic). That is real physics, not an artefact, and such a
+configuration can have **more than one valid operating point** — the solver
+reports the one Newton reaches from its starting guess. With a **strong**
+unbalance the true operating point is itself a near-collapse, and the solver may
+land on the clamped collapse instead; alternative starting guesses were tested
+and do not help. When any load reports the collapse warning, **ground the star
+point** — that pins `Vn = 0`, removes the degenerate mode entirely, and each
+phase becomes an independent, well-conditioned problem.
 
 Validated: `100 V` straight across a `1 kW, PF 1` load → exactly `P = 1 kW`,
 `Q = 0`; with `R = 1 Ω` in series it converges to `V = 88.729833`, the closed-form

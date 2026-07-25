@@ -21,6 +21,26 @@ export type CurrentSensePhasor =
   | { kind: "branch"; vs: number }
   | { kind: "linear"; p: number; n: number; y: Complex; iConst: Complex };
 
+/**
+ * A constant-power ("PQ") load: its admittance is a function of its own terminal
+ * voltage, so the phasor solution is a fixed point. Because `Y = (P − jQ)/|V|²`
+ * fixes the *direction* of Y and only scales its magnitude, the whole coupling
+ * reduces to ONE real unknown per element — the assumed |V| — which lets the
+ * phasor solve drive them all with a small real Newton system.
+ *
+ * Successive substitution (re-stamping Y from the last solve) is NOT usable in
+ * general: with a floating neutral it has gain exactly 1 in the neutral-shift
+ * mode (the balanced solution is a double root), so it never contracts and
+ * collapses onto the heaviest phase. Hence the Newton driver in solvePhasor.
+ */
+export interface PowerControl {
+  /** The Newton unknown: the |V| this element currently assumes when stamping. */
+  getControlV(): number;
+  setControlV(v: number): void;
+  /** The |V| the last solve actually produced across the element. */
+  solvedV(): number;
+}
+
 // Abstract base for every element — the direct analog of CircuitJS's CircuitElm.
 // It defines the lifecycle contract the engine and UI rely on. New elements
 // subclass this (or an intermediate base such as VoltageElm) and implement the
@@ -200,6 +220,15 @@ export abstract class SimElement {
   }
   /** Phasor twin of {@link currentSense} (complex coefficient, e.g. jωC). */
   currentSensePhasor(_sim: SimulationManager, _omega: number): CurrentSensePhasor | null {
+    return null;
+  }
+
+  /**
+   * Non-null for constant-power loads (see {@link PowerControl}), which the
+   * phasor solve drives to self-consistency with an outer Newton loop. Default:
+   * null — an ordinary element's stamp does not depend on its own solution.
+   */
+  powerControl(): PowerControl | null {
     return null;
   }
 

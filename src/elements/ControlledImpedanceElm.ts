@@ -1,4 +1,4 @@
-import { SimElement } from "./SimElement";
+import { SimElement, PowerControl } from "./SimElement";
 import { Graphics } from "../ui/Graphics";
 import { Point } from "../geom/Point";
 import { EditInfo } from "./EditInfo";
@@ -41,13 +41,9 @@ import type { SimulationManager } from "../core/SimulationManager";
 // Beyond that limit no real solution exists (voltage collapse). Rather than
 // failing, the control SATURATES at |Y| = Y_MAX, reports `saturated`, and the
 // simulation keeps running.
-const Y_OPEN = 1e-9; // cold start: near-open, so the first solve returns Voc
+const Y_OPEN = 1e-9; // "not initialised yet": near-open, so a solve returns Voc
 const Y_MAX = 1e6; // saturation clamp (|Z| ≥ 1 µΩ) — graceful voltage collapse
-const V_EPS = 1e-9; // |V| below this = "no operating point in this solve"
-const V_TOL = 1e-9; // relative |V| change counted as still moving
-const BIG_MOVE = 0.01; // relative jump that means "the circuit changed", not fine tuning
-const MAX_PASSES = 400; // budget for the slow tail, so we never re-solve forever
-const MAX_COLD_STARTS = 3; // dead/floating node: stop re-solving instead of spinning
+const V_EPS = 1e-9; // control voltage below this = not initialised
 
 export class ControlledImpedanceElm extends SimElement {
   power = 1000; // target active power P (W)
@@ -55,12 +51,12 @@ export class ControlledImpedanceElm extends SimElement {
   lagging = true; // true = inductive (current lags), false = capacitive
 
   private yUsed: Complex = Complex.ZERO; // admittance actually stamped
-  /** The control system's MEMORY: last operating-point |V|. Deliberately kept
-   *  across re-analyses (see bindMeasurement) so the loop can warm-start. */
-  private vmagLast = 0;
-  private passes = 0;
-  private coldStarts = 0;
+  /** Newton unknown (see PowerControl): the |V| this element assumes when it
+   *  stamps. Owned by the phasor solve's Newton driver, and deliberately kept
+   *  across re-analyses so the next solve can warm-start from it. */
+  private controlV = 0;
   private saturated = false;
+  private notConverged = false;
 
   override getType(): string {
     return "ControlledImpedanceElm";
@@ -94,19 +90,6 @@ export class ControlledImpedanceElm extends SimElement {
     return this.saturated ? y.scale(Y_MAX / ymag) : y;
   }
 
-  /**
-   * Called by analyzeCircuit() on every element after every re-analysis — which
-   * is also where allocNodes() has just zeroed voltsPhasor. Re-arm the per-solve
-   * bookkeeping so the control loop always gets a fresh budget, but KEEP
-   * `vmagLast`: it is the control memory that lets stampPhasor warm-start
-   * instead of falling back to the open-circuit guess.
-   */
-  override bindMeasurement(_elmList: SimElement[]): void {
-    this.passes = 0;
-    this.coldStarts = 0;
-    this.saturated = false;
-  }
-
   // --- transient: this element is phasor-only, so it stamps nothing (open) ---
   override stamp(_sim: SimulationManager): void {}
   override calculateCurrent(): void {
@@ -115,55 +98,24 @@ export class ControlledImpedanceElm extends SimElement {
 
   // --- phasor: the self-tuning admittance ------------------------------------
 
+  // The Newton driver in solvePhasor owns the iteration; this stamp is a PURE
+  // function of the control variable, so it never re-arms phasorDirty and the
+  // result is already consistent when the solve returns.
   override stampPhasor(sim: SimulationManager): void {
-    const measured = this.voltsPhasor[0].sub(this.voltsPhasor[1]).abs();
-
-    // EVERY re-analysis zeroes voltsPhasor (allocNodes), so the first solve after
-    // one always reads |V| = 0. That pass carries no operating point, and the
-    // control loop MUST get another one — this is the trigger asymmetry that
-    // used to freeze the element (a mode toggle re-solved without zeroing, which
-    // is why toggling transient↔phasor "fixed" it by hand).
-    if (measured < V_EPS) {
-      if (this.vmagLast > V_EPS) {
-        // Warm start: re-stamp from memory — the same escape the mode toggle
-        // performed manually, now automatic. The solve comes back on point.
-        const yWarm = this.admittanceFor(this.vmagLast);
-        this.yUsed = yWarm;
-        sim.stampAdmittance(this.nodes[0], this.nodes[1], yWarm);
-        sim.phasorDirty = true; // one pass to confirm/refine the operating point
-        return;
-      }
-      // Genuine cold start: near-open, so the solve hands back the open-circuit
-      // voltage and we land in the STABLE (high-V, low-I) root's basin.
-      this.yUsed = new Complex(Y_OPEN, 0);
-      this.saturated = false;
-      sim.stampAdmittance(this.nodes[0], this.nodes[1], this.yUsed);
-      // Bounded, so a dead/floating node settles instead of re-solving forever.
-      if (this.coldStarts < MAX_COLD_STARTS) {
-        this.coldStarts++;
-        sim.phasorDirty = true;
-      }
-      return;
-    }
-
-    const vmag = measured;
-    const y = this.admittanceFor(vmag);
+    const y = this.controlV > V_EPS ? this.admittanceFor(this.controlV) : new Complex(Y_OPEN, 0);
     this.yUsed = y;
     sim.stampAdmittance(this.nodes[0], this.nodes[1], y);
+    this.notConverged = !sim.powerFlowConverged;
+  }
 
-    // Control loop: keep re-solving while the operating point is still moving.
-    const rel = Math.abs(vmag - this.vmagLast) / Math.max(vmag, 1e-30);
-    this.vmagLast = vmag;
-    this.coldStarts = 0; // we have a live operating point again
-    if (rel > BIG_MOVE) this.passes = 0; // a real change: refresh the budget
-    if (rel > V_TOL) {
-      if (this.passes < MAX_PASSES) {
-        this.passes++;
-        sim.phasorDirty = true;
-      }
-    } else {
-      this.passes = 0; // settled
-    }
+  override powerControl(): PowerControl {
+    return {
+      getControlV: () => this.controlV,
+      setControlV: (v: number) => {
+        this.controlV = v;
+      },
+      solvedV: () => this.voltsPhasor[0].sub(this.voltsPhasor[1]).abs(),
+    };
   }
 
   override calculateCurrentPhasor(): void {
@@ -173,10 +125,9 @@ export class ControlledImpedanceElm extends SimElement {
   override reset(): void {
     super.reset();
     this.yUsed = Complex.ZERO;
-    this.vmagLast = 0; // a full reset also clears the control memory
-    this.passes = 0;
-    this.coldStarts = 0;
+    this.controlV = 0; // a full reset also clears the control memory
     this.saturated = false;
+    this.notConverged = false;
   }
 
   // --- drawing --------------------------------------------------------------
@@ -223,11 +174,10 @@ export class ControlledImpedanceElm extends SimElement {
     if (n === 0 && value > 0) this.power = value;
     // PF = 0 would mean P = 0 with Q ≠ 0 — not representable here.
     else if (n === 1 && value > 0 && value <= 1) this.powerFactor = value;
-    this.passes = 0; // let the control re-converge to the new target
+    // The control value stays as a warm start; Newton re-converges to the new target.
   }
   override setEditChoice(n: number, choiceIndex: number): void {
     if (n === 2) this.lagging = choiceIndex === 0;
-    this.passes = 0;
   }
 
   override getDumpAttributes(): number[] {
@@ -270,8 +220,18 @@ export class ControlledImpedanceElm extends SimElement {
       "Z eq = " + getUnitText(z.re, "Ω") + (z.im >= 0 ? " + j" : " − j") + getUnitText(Math.abs(z.im), "Ω"),
       "Y eq = " + getUnitText(this.yUsed.re, "S") + (this.yUsed.im >= 0 ? " + j" : " − j") + getUnitText(Math.abs(this.yUsed.im), "S"),
     ];
-    if (this.saturated) {
-      lines.push("⚠ Saturated: P exceeds the maximum transferable power (voltage collapse)");
+    // Two very different failures, deliberately worded apart: a real physical
+    // limit vs. the solver not finding an operating point that does exist.
+    if (this.notConverged) {
+      lines.push("⚠ Load flow did not converge — an ISOLATED star point with unbalanced");
+      lines.push("   powers is degenerate (double root). Ground the star point.");
+    } else if (this.saturated) {
+      // Deliberately does NOT assert a single cause: the clamp is reached both by
+      // a genuine transfer limit and by the degenerate collapse of a floating
+      // star point, and the two are not distinguishable from here.
+      lines.push("⚠ Collapsed at the impedance floor — NOT drawing the requested P.");
+      lines.push("   Either P exceeds the maximum transferable power, or an isolated");
+      lines.push("   star point made the operating point degenerate — try grounding it.");
     }
     return lines;
   }

@@ -1,9 +1,14 @@
-import type { SimElement } from "../elements/SimElement";
+import type { SimElement, PowerControl } from "../elements/SimElement";
 import { luFactor, luSolve } from "./matrix/Lu";
 import { Complex } from "./Complex";
 import { luFactorComplex, luSolveComplex } from "./matrix/LuComplex";
 
 export type AnalysisMode = "transient" | "phasor";
+
+// --- constant-power (PQ) load Newton driver, see solvePhasorNewton -----------
+const NEWTON_TOL = 1e-10; // relative residual accepted as converged
+const V_CONTROL_MIN = 1e-9; // a control voltage must stay strictly positive
+const OPEN_CONTROL_V = 1e12; // "effectively open" seed -> open-circuit voltages
 
 // The simulation engine — a focused port of CircuitJS's SimulationManager.
 // It builds and solves the Modified Nodal Analysis (MNA) system:
@@ -40,6 +45,13 @@ export class SimulationManager {
   // --- phasor (AC steady-state) analysis ------------------------------------
   analysisMode: AnalysisMode = "transient";
   analysisFrequency = 60; // Hz — global frequency for the phasor solve
+  /** False when the constant-power Newton driver could not reach a consistent
+   *  operating point (see solvePhasorNewton). Non-fatal — the elements report
+   *  it, so a genuine physical limit ("saturated") stays distinguishable from a
+   *  solver failure. */
+  powerFlowConverged = true;
+  /** Newton iterations allowed before declaring the load flow non-convergent. */
+  static readonly MAX_NEWTON = 40;
   omega = 0; // 2π·analysisFrequency, set at the start of solvePhasor
   phasorDirty = true; // a re-solve is needed (topology, frequency or value changed)
   private matrixC: Complex[][] = []; // complex MNA matrix (phasor mode)
@@ -334,6 +346,23 @@ export class SimulationManager {
     const n = this.matrixSize;
     if (n <= 0) return;
 
+    // Constant-power loads make the solution a fixed point (their admittance
+    // depends on their own voltage). Collect them and, if any, drive them to
+    // self-consistency with Newton; otherwise a single linear solve as before.
+    const loads: PowerControl[] = [];
+    for (const ce of this.elmList) {
+      const pc = ce.powerControl();
+      if (pc) loads.push(pc);
+    }
+    if (loads.length === 0) {
+      this.stampAndSolvePhasor(n);
+      return;
+    }
+    this.solvePhasorNewton(n, loads);
+  }
+
+  /** One complex stamp + factor + solve + distribute. Returns false if singular. */
+  private stampAndSolvePhasor(n: number): boolean {
     this.matrixC = Array.from({ length: n }, () => new Array<Complex>(n).fill(Complex.ZERO));
     this.rightSideC = new Array<Complex>(n).fill(Complex.ZERO);
     for (const ce of this.elmList) ce.stampPhasor(this, this.omega);
@@ -345,10 +374,98 @@ export class SimulationManager {
     const ipvt = new Array(n).fill(0);
     if (!luFactorComplex(this.matrixC, n, ipvt)) {
       this.stop("Singular matrix (phasor) — likely a loop of ideal voltage sources (add a series resistor) or a missing ground reference.");
-      return;
+      return false;
     }
     luSolveComplex(this.matrixC, n, ipvt, this.rightSideC);
     this.applyPhasorSolution();
+    return true;
+  }
+
+  /**
+   * Damped Newton over the constant-power loads' assumed voltages.
+   *
+   * Each load contributes ONE real unknown v_i = |V_i| (the direction of
+   * Y = (P−jQ)/|V|² is fixed), so the Newton system is a small real N×N solved
+   * with the ordinary LU. The residual is R_i = solvedV_i(v) − v_i, with the
+   * complex network solve used as a black box; the Jacobian is built by finite
+   * differences (N extra solves per iteration — N is tiny).
+   *
+   * This replaces successive substitution, which cannot work in general: with a
+   * floating (ungrounded) neutral the balanced solution is a DOUBLE root, so the
+   * substitution map has gain exactly 1 in the neutral-shift mode — no
+   * contraction, and it collapses onto the heaviest phase. Relaxation cannot fix
+   * an eigenvalue of 1; Newton can, and converges quadratically.
+   */
+  private solvePhasorNewton(n: number, loads: PowerControl[]): void {
+    const N = loads.length;
+    const getV = (): number[] => loads.map((l) => l.getControlV());
+    const setV = (v: number[]): void => loads.forEach((l, i) => l.setControlV(v[i]));
+    /** Solve at `v` and return the residual, or null if the matrix went singular. */
+    const residualAt = (v: number[]): number[] | null => {
+      setV(v);
+      if (!this.stampAndSolvePhasor(n)) return null;
+      return loads.map((l, i) => l.solvedV() - v[i]);
+    };
+    const norm = (r: number[]): number => Math.sqrt(r.reduce((s, x) => s + x * x, 0));
+
+    // Start from the previous operating point where there is one; any load with
+    // no history is seeded from the open-circuit voltage (a solve with all the
+    // controls "open"), which lands in the stable root's basin.
+    let v = getV();
+    if (v.some((x) => !(x > V_CONTROL_MIN))) {
+      setV(v.map(() => OPEN_CONTROL_V));
+      if (!this.stampAndSolvePhasor(n)) return;
+      const open = loads.map((l) => l.solvedV());
+      v = v.map((x, i) => (x > V_CONTROL_MIN ? x : Math.max(open[i], V_CONTROL_MIN)));
+    }
+
+    let R = residualAt(v);
+    if (R === null) return;
+    let converged = norm(R) <= NEWTON_TOL * Math.max(1, norm(v));
+
+    for (let it = 0; !converged && it < SimulationManager.MAX_NEWTON; it++) {
+      const nR = norm(R);
+      // Numeric Jacobian: J[i][j] = dR_i/dv_j.
+      const J: number[][] = Array.from({ length: N }, () => new Array(N).fill(0));
+      let singular = false;
+      for (let j = 0; j < N && !singular; j++) {
+        const h = Math.max(1e-6, Math.abs(v[j]) * 1e-6);
+        const vp = v.slice();
+        vp[j] += h;
+        const Rp = residualAt(vp);
+        if (Rp === null) return;
+        for (let i = 0; i < N; i++) J[i][j] = (Rp[i] - R[i]) / h;
+      }
+      const rhs = R.map((x) => -x);
+      const ipvt = new Array(N).fill(0);
+      if (!luFactor(J, N, ipvt)) break; // singular Jacobian: give up, report below
+      luSolve(J, N, ipvt, rhs);
+
+      // Backtracking line search: keep every |V| positive and ||R|| decreasing.
+      let stepped = false;
+      let t = 1;
+      for (let b = 0; b < 40; b++, t /= 2) {
+        const vt = v.map((x, i) => x + t * rhs[i]);
+        if (vt.some((x) => !(x > V_CONTROL_MIN))) continue;
+        const Rt = residualAt(vt);
+        if (Rt === null) return;
+        if (norm(Rt) < nR) {
+          v = vt;
+          R = Rt;
+          stepped = true;
+          break;
+        }
+      }
+      if (!stepped) break;
+      converged = norm(R) <= NEWTON_TOL * Math.max(1, norm(v));
+    }
+
+    // Non-fatal: the simulation keeps running and the elements surface it.
+    // Set before the final stamp so the elements pick it up as they stamp.
+    this.powerFlowConverged = converged;
+    // Leave the reported state consistent with the accepted operating point.
+    setV(v);
+    this.stampAndSolvePhasor(n);
   }
 
   private applyPhasorSolution(): void {
