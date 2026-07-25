@@ -75,11 +75,19 @@ export class TransformerElm extends SimElement {
     return { l1, l2, m };
   }
 
+  /** Dropped with a plain click, the box should be a compact upright transformer:
+   *  windings half a span apart. The 2-terminal default ({dx:64, dy:0}) is a
+   *  horizontal stroke, which here produced a 64x64 box — the windings ended up
+   *  as far apart as they are tall. */
+  override getDefaultDragOffset(): { dx: number; dy: number } {
+    return { dx: 32, dy: 64 };
+  }
+
   override setPoints(): void {
     super.setPoints();
     // Canonical axis-aligned box; primary = left edge, secondary = right edge.
     const xL = this.x;
-    const xR = Math.abs(this.x2 - this.x) < 16 ? this.x + 48 : this.x2;
+    const xR = Math.abs(this.x2 - this.x) < 16 ? this.x + 32 : this.x2;
     const yT = this.y;
     const yB = Math.abs(this.y2 - this.y) < 16 ? this.y + 64 : this.y2;
     this.cposts = [
