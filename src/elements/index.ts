@@ -8,6 +8,7 @@ import "./InductorElm";
 import "./TransformerElm";
 import "./IdealTransformerElm";
 import "./ThreePhaseTransformerElm";
+import "./ControlledImpedanceElm";
 import "./DCVoltageElm";
 import "./ACVoltageElm";
 import "./DCCurrentElm";

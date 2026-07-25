@@ -19,6 +19,7 @@ const MENU_BAR: { label: string; items: MenuItem[] }[] = [
       { label: "Resistor", mode: "ResistorElm" },
       { label: "Capacitor", mode: "CapacitorElm" },
       { label: "Inductor", mode: "InductorElm" },
+      { label: "Controlled Impedance (P, PF)", mode: "ControlledImpedanceElm" },
       {
         label: "Transformers",
         sub: [
@@ -70,6 +71,9 @@ const MENU_BAR: { label: string; items: MenuItem[] }[] = [
 
 // DC-only elements have no phasor, so they can't be inserted in phasor mode.
 const DC_ONLY_MODES = ["DCVoltageElm", "DCCurrentElm"];
+// The mirror case: elements defined purely in AC steady state (P/PF are phasor
+// quantities), so they can't be inserted in transient mode.
+const PHASOR_ONLY_MODES = ["ControlledImpedanceElm"];
 
 // Builds the toolbar DOM and keeps button state in sync. Equivalent in spirit
 // to CircuitJS's Menus/composeMainMenu — all actions are routed through the
@@ -178,6 +182,10 @@ export class Menus {
     // DC-only sources can't be placed in phasor mode; visually disable them.
     for (const name of DC_ONLY_MODES) {
       this.modeButtons.get(name)?.classList.toggle("item-disabled", phasor);
+    }
+    // Phasor-only elements are the mirror case: disabled in transient mode.
+    for (const name of PHASOR_ONLY_MODES) {
+      this.modeButtons.get(name)?.classList.toggle("item-disabled", !phasor);
     }
   }
 
