@@ -76,11 +76,11 @@ export class TransformerElm extends SimElement {
   }
 
   /** Dropped with a plain click, the box should be a compact upright transformer:
-   *  windings half a span apart. The 2-terminal default ({dx:64, dy:0}) is a
-   *  horizontal stroke, which here produced a 64x64 box — the windings ended up
-   *  as far apart as they are tall. */
+   *  32 x 48, i.e. the COIL_BODY plus one grid of lead at each end. The
+   *  2-terminal default ({dx:64, dy:0}) is a horizontal stroke, which here
+   *  produced a 64x64 box — the windings ended up as far apart as they are tall. */
   override getDefaultDragOffset(): { dx: number; dy: number } {
-    return { dx: 32, dy: 64 };
+    return { dx: 32, dy: 48 };
   }
 
   override setPoints(): void {
@@ -89,7 +89,7 @@ export class TransformerElm extends SimElement {
     const xL = this.x;
     const xR = Math.abs(this.x2 - this.x) < 16 ? this.x + 32 : this.x2;
     const yT = this.y;
-    const yB = Math.abs(this.y2 - this.y) < 16 ? this.y + 64 : this.y2;
+    const yB = Math.abs(this.y2 - this.y) < 16 ? this.y + 48 : this.y2;
     this.cposts = [
       new Point(xL, yT), // 0 primary top
       new Point(xL, yB), // 1 primary bottom
