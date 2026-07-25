@@ -180,9 +180,8 @@ export class ControlledImpedanceElm extends SimElement {
   }
 
   // --- drawing --------------------------------------------------------------
-  // A load box with a diagonal arrow through it — the classic "adjustable"
-  // marking, drawn in a lead-aligned local frame (ResistorElm's idiom) so it
-  // follows any orientation.
+  // A plain load box, drawn in a lead-aligned local frame (ResistorElm's idiom)
+  // so it follows any orientation. The reference "*" marks the + terminal.
   override draw(g: Graphics): void {
     const hs = 10;
     this.setBboxP(this.point1, this.point2, hs);
@@ -195,29 +194,7 @@ export class ControlledImpedanceElm extends SimElement {
       const uy = (this.lead2.y - this.lead1.y) / len;
       g.save();
       g.transform(ux, uy, -uy, ux, this.lead1.x, this.lead1.y);
-      const ctx = g.ctx;
-      ctx.strokeRect(0, -hs, len, 2 * hs);
-      // diagonal "controlled" arrow, tip at the upper right
-      const x0 = len * 0.12;
-      const y0 = hs * 1.5;
-      const x1 = len * 0.88;
-      const y1 = -hs * 1.5;
-      ctx.beginPath();
-      ctx.moveTo(x0, y0);
-      ctx.lineTo(x1, y1);
-      ctx.stroke();
-      const dx = x1 - x0;
-      const dy = y1 - y0;
-      const dl = Math.hypot(dx, dy) || 1;
-      const ax = dx / dl;
-      const ay = dy / dl;
-      const head = 6;
-      ctx.beginPath(); // arrowhead: two barbs back from the tip
-      ctx.moveTo(x1, y1);
-      ctx.lineTo(x1 - head * (ax * 0.87 - ay * 0.5), y1 - head * (ay * 0.87 + ax * 0.5));
-      ctx.moveTo(x1, y1);
-      ctx.lineTo(x1 - head * (ax * 0.87 + ay * 0.5), y1 - head * (ay * 0.87 - ax * 0.5));
-      ctx.stroke();
+      g.ctx.strokeRect(0, -hs, len, 2 * hs);
       g.restore();
     }
     this.doDots(g);
@@ -226,10 +203,10 @@ export class ControlledImpedanceElm extends SimElement {
     this.drawPosts(g);
   }
 
+  // Just the power — the PF and its kind would crowd the canvas; both are in the
+  // edit dialog and the info panel.
   protected override canvasValueText(): string {
-    const pf = round4(this.powerFactor);
-    const kind = this.powerFactor >= 1 ? "" : this.lagging ? " ind" : " cap";
-    return getShortUnitText(this.power, "W") + " fp" + pf + kind;
+    return getShortUnitText(this.power, "W");
   }
 
   // --- editing / info -------------------------------------------------------
