@@ -3,7 +3,7 @@ import { Graphics } from "../ui/Graphics";
 import { Point } from "../geom/Point";
 import { EditInfo } from "./EditInfo";
 import { registerElement } from "./ElementRegistry";
-import { getUnitText, formatPolar, round4 } from "../util/format";
+import { getUnitText, formatPolar, formatNumber } from "../util/format";
 import { Complex } from "../core/Complex";
 import type { SimulationManager } from "../core/SimulationManager";
 
@@ -402,7 +402,7 @@ export class TransformerElm extends SimElement {
     return [
       "Transformer",
       "L1 = " + getUnitText(this.inductance, "H"),
-      "n = " + round4(this.ratio),
+      "n = " + formatNumber(this.ratio),
       "I1 = " + getUnitText(this.currents[0], "A"),
       "I2 = " + getUnitText(this.currents[1], "A"),
     ];
@@ -411,7 +411,7 @@ export class TransformerElm extends SimElement {
   override getInfoPhasor(): string[] {
     return [
       "Transformer",
-      "n = " + round4(this.ratio),
+      "n = " + formatNumber(this.ratio),
       "I1 = " + formatPolar(this.currentPhasor, "A"),
       "I2 = " + formatPolar(this.currentPhasor2, "A"),
       "V1 = " + formatPolar(this.voltsPhasor[0].sub(this.voltsPhasor[1]), "V"),

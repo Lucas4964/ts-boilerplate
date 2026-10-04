@@ -8,6 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
+    "test": "node tests/run.mjs",
     "electron": "electron app/main.cjs"
   },
   "keywords": [
@@ -19,6 +20,7 @@
   ],
   "license": "GPL-2.0-or-later",
   "devDependencies": {
+    "esbuild": "^0.21.5",
     "typescript": "^5.5.4",
     "vite": "^5.4.0"
   }

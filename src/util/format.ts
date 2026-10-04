@@ -3,27 +3,58 @@
 
 import type { Complex } from "../core/Complex";
 
-/** Round to 4 decimal places, dropping trailing zeros (6.5000 → "6.5", 5 → "5").
- *  Number.toString() strips the trailing zeros for free. */
-export function round4(v: number): string {
-  return (Math.round(v * 1e4) / 1e4).toString();
+export interface DisplaySettings {
+  engineeringPrefixes: boolean;
+  decimalPlaces: number;
 }
 
-function trim(v: number): string {
-  return round4(v);
+export const DEFAULT_DISPLAY_SETTINGS: Readonly<DisplaySettings> = {
+  engineeringPrefixes: true,
+  decimalPlaces: 4,
+};
+const SETTINGS_KEY = "circuit-display-settings";
+let settings: DisplaySettings = { ...DEFAULT_DISPLAY_SETTINGS };
+
+export function getDisplaySettings(): Readonly<DisplaySettings> {
+  return { ...settings };
+}
+
+export function setDisplaySettings(value: Partial<DisplaySettings>, persist = true): void {
+  if (typeof value.engineeringPrefixes === "boolean") settings.engineeringPrefixes = value.engineeringPrefixes;
+  if (Number.isInteger(value.decimalPlaces) && value.decimalPlaces! >= 0 && value.decimalPlaces! <= 12) {
+    settings.decimalPlaces = value.decimalPlaces!;
+  }
+  if (persist) {
+    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch { /* Storage is optional. */ }
+  }
+}
+
+export function loadDisplaySettings(): void {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "null");
+    if (saved && typeof saved === "object") setDisplaySettings(saved as Partial<DisplaySettings>, false);
+  } catch { /* Keep defaults when storage is unavailable or invalid. */ }
+}
+
+export function formatNumber(v: number): string {
+  if (!Number.isFinite(v)) return String(v);
+  const text = Math.abs(v) >= 1e21
+    ? v.toLocaleString("en-US", { useGrouping: false, minimumFractionDigits: settings.decimalPlaces, maximumFractionDigits: settings.decimalPlaces })
+    : v.toFixed(settings.decimalPlaces);
+  return Number(text) === 0 ? (0).toFixed(settings.decimalPlaces) : text;
 }
 
 function unitText(v: number, unit: string, sp: string): string {
   const va = Math.abs(v);
-  if (va < 1e-14) return "0" + sp + unit;
-  if (va < 1e-9) return trim(v * 1e12) + sp + "p" + unit;
-  if (va < 1e-6) return trim(v * 1e9) + sp + "n" + unit;
-  if (va < 1e-3) return trim(v * 1e6) + sp + "µ" + unit;
-  if (va < 1) return trim(v * 1e3) + sp + "m" + unit;
-  if (va < 1e3) return trim(v) + sp + unit;
-  if (va < 1e6) return trim(v * 1e-3) + sp + "k" + unit;
-  if (va < 1e9) return trim(v * 1e-6) + sp + "M" + unit;
-  return trim(v * 1e-9) + sp + "G" + unit;
+  if (!settings.engineeringPrefixes || va === 0 || !Number.isFinite(v)) return formatNumber(v) + sp + unit;
+  if (va < 1e-9) return formatNumber(v * 1e12) + sp + "p" + unit;
+  if (va < 1e-6) return formatNumber(v * 1e9) + sp + "n" + unit;
+  if (va < 1e-3) return formatNumber(v * 1e6) + sp + "µ" + unit;
+  if (va < 1) return formatNumber(v * 1e3) + sp + "m" + unit;
+  if (va < 1e3) return formatNumber(v) + sp + unit;
+  if (va < 1e6) return formatNumber(v * 1e-3) + sp + "k" + unit;
+  if (va < 1e9) return formatNumber(v * 1e-6) + sp + "M" + unit;
+  return formatNumber(v * 1e-9) + sp + "G" + unit;
 }
 
 /** Engineering notation with a space before the unit, e.g. "4.7 kΩ". */
@@ -48,46 +79,22 @@ export function formatPolar(c: Complex, unit: string): string {
   const magText = getUnitText(mag, unit);
   if (mag < 1e-14) return magText;
   const deg = (c.arg() * 180) / Math.PI;
-  return `${magText} ∠ ${round4(deg)}°`;
+  return `${magText} ∠ ${formatNumber(deg)}°`;
+}
+
+/** Rectangular form, preserving signed components but suppressing displayed negative zero. */
+export function formatRectangular(c: Complex, unit: string): string {
+  const imaginary = getUnitText(c.im, unit);
+  const signedImaginary = imaginary.startsWith("-") ? "- j" + imaginary.slice(1) : "+ j" + imaginary;
+  return `${getUnitText(c.re, unit)} ${signedImaginary}`;
 }
 
 /**
- * Format a value for an editable text field: engineering suffix only when it
- * really helps (very small/large magnitudes), otherwise a plain decimal so
- * dimensionless values like a turns ratio or coupling coefficient read naturally.
- * The result round-trips through {@link parseUnit}.
+ * Editable values always retain their round-trip precision, independently of
+ * display preferences. The parser still accepts engineering suffixes.
  */
 export function formatForEdit(v: number): string {
-  if (!Number.isFinite(v) || v === 0) return "0";
-  const a = Math.abs(v);
-  if (a >= 1e-2 && a < 1e4) {
-    return String(Math.round(v * 1e6) / 1e6);
-  }
-  let scaled = v;
-  let suffix = "";
-  if (a < 1e-9) {
-    scaled = v * 1e12;
-    suffix = "p";
-  } else if (a < 1e-6) {
-    scaled = v * 1e9;
-    suffix = "n";
-  } else if (a < 1e-3) {
-    scaled = v * 1e6;
-    suffix = "u";
-  } else if (a < 1) {
-    scaled = v * 1e3;
-    suffix = "m";
-  } else if (a < 1e6) {
-    scaled = v / 1e3;
-    suffix = "k";
-  } else if (a < 1e9) {
-    scaled = v / 1e6;
-    suffix = "M";
-  } else {
-    scaled = v / 1e9;
-    suffix = "G";
-  }
-  return Math.round(scaled * 1e6) / 1e6 + suffix;
+  return String(v);
 }
 
 const SUFFIXES: Record<string, number> = {
@@ -103,10 +110,11 @@ const SUFFIXES: Record<string, number> = {
 
 /** Parse "4.7k", "100n", "2.2M", "0.001" etc. Returns NaN if unparseable. */
 export function parseUnit(text: string): number {
-  const m = text.trim().match(/^(-?[\d.]+(?:e-?\d+)?)\s*([pnumµkMG]?)/);
+  const m = text.trim().match(/^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*([pnumµkMG]?)$/);
   if (!m) return NaN;
   const base = parseFloat(m[1]);
-  if (Number.isNaN(base)) return NaN;
+  if (!Number.isFinite(base)) return NaN;
   const suffix = m[2];
-  return suffix && SUFFIXES[suffix] ? base * SUFFIXES[suffix] : base;
+  const value = suffix && SUFFIXES[suffix] ? base * SUFFIXES[suffix] : base;
+  return Number.isFinite(value) ? value : NaN;
 }

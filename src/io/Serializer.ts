@@ -3,9 +3,8 @@ import { ElementRegistry } from "../elements/ElementRegistry";
 
 // Plain-text circuit serialization. Each element is one line:
 //   Type x y x2 y2 flags [attr...]
-// (the same shape CircuitJS uses, minus the legacy numeric dump types). Loading
-// rebuilds elements through the registry — the round-trip exercises every
-// element's getDumpAttributes()/applyDumpAttributes().
+// Loading also accepts records whose newlines were stripped by a single-line
+// input. Element type markers delimit records; all remaining tokens are numeric.
 export const Serializer = {
   dump(elms: SimElement[]): string {
     // Let elements persist cross-references (e.g. a controlled source's bound
@@ -16,22 +15,33 @@ export const Serializer = {
 
   load(text: string): SimElement[] {
     const out: SimElement[] = [];
-    for (const raw of text.split(/\r?\n/)) {
-      const line = raw.trim();
-      if (!line || line.startsWith("#")) continue;
+    const source = text.replace(/\r\n?/g, "\n").split("\n")
+      .filter((line) => !line.trimStart().startsWith("#")).join("\n").trim();
+    if (!source) return out;
+    // No leading word boundary: old prompt exports contain tokens like 0GroundElm.
+    const names = ElementRegistry.list().map(({ name }) => name).sort((a, b) => b.length - a.length);
+    const records = Array.from(source.matchAll(new RegExp("(?:" + names.join("|") + ")(?=\\s|$)", "g")));
+    if (!records.length || source.slice(0, records[0].index).trim()) {
+      throw new Error("Invalid circuit text: expected an element type such as ResistorElm.");
+    }
+    for (let index = 0; index < records.length; index++) {
+      const record = records[index];
+      const line = source.slice(record.index, records[index + 1]?.index ?? source.length).trim();
       const tok = line.split(/\s+/);
       const type = tok[0];
       const nums = tok.slice(1).map(Number);
-      if (nums.length < 5 || nums.slice(0, 5).some(Number.isNaN)) {
-        console.warn("Serializer: skipping malformed line:", line);
-        continue;
+      const label = "Element " + (index + 1) + " (" + type + ")";
+      if (nums.length < 5) {
+        throw new Error(label + ": missing coordinates or flags.");
+      }
+      if (nums.some((value) => !Number.isFinite(value))) {
+        throw new Error(label + ": coordinates and parameters must be finite numbers.");
       }
       const [x, y, x2, y2, flags] = nums;
       const attrs = nums.slice(5);
       const el = ElementRegistry.createByName(type, x, y);
       if (!el) {
-        console.warn("Serializer: unknown element type:", type);
-        continue;
+        throw new Error(label + ": unknown element type.");
       }
       el.load(x, y, x2, y2, flags, attrs);
       out.push(el);

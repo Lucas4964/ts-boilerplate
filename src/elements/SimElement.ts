@@ -687,6 +687,15 @@ export abstract class SimElement {
   }
   setEditValue(_n: number, _value: number): void {}
 
+  validateEditValue(_n: number, value: number): string | null {
+    return Number.isFinite(value) ? null : "Enter a finite number.";
+  }
+
+  validateEditChoice(_n: number, _choice: number): string | null { return null; }
+
+  /** Elements with changing edit fields can restore their complete parameter state. */
+  captureEditState(): (() => void) | null { return null; }
+
   /** Change the unit selected for field `n`'s combobox (see EditInfo.unitChoices).
    *  Affects how getEditInfo/setEditValue interpret that field. Default: nothing. */
   setEditUnit(_n: number, _choiceIndex: number): void {}

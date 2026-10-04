@@ -3,7 +3,7 @@ import { Graphics } from "../ui/Graphics";
 import { Point } from "../geom/Point";
 import { EditInfo } from "./EditInfo";
 import { registerElement } from "./ElementRegistry";
-import { getUnitText, formatPolar, round4 } from "../util/format";
+import { getUnitText, formatPolar, formatNumber } from "../util/format";
 import { Complex } from "../core/Complex";
 import type { SimulationManager } from "../core/SimulationManager";
 
@@ -344,7 +344,7 @@ export abstract class ControlledSourceElm extends SimElement {
   /** Gain label drawn on canvas / shown in the panel; subclasses with a complex
    *  gain (CCVS) override it. */
   protected gainText(): string {
-    return this.gainPrefix() + round4(this.gain);
+    return this.gainPrefix() + formatNumber(this.gain);
   }
 
   private senseCount = 0;
@@ -795,9 +795,9 @@ export class CCVSElm extends ControlledSourceElm {
     if (k === 0 && Number.isFinite(v)) this.reactance = v; // 0 / negative are valid
   }
   protected override gainText(): string {
-    if (this.reactance === 0) return this.gainPrefix() + round4(this.gain);
+    if (this.reactance === 0) return this.gainPrefix() + formatNumber(this.gain);
     const sign = this.reactance >= 0 ? "+j" : "-j";
-    return "Z=" + round4(this.gain) + sign + round4(Math.abs(this.reactance));
+    return "Z=" + formatNumber(this.gain) + sign + formatNumber(Math.abs(this.reactance));
   }
   override getDumpAttributes(): number[] {
     return [...super.getDumpAttributes(), this.reactance];

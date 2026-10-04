@@ -1,4 +1,5 @@
 import "./styles.css";
+import { loadDisplaySettings } from "./util/format";
 import { Simulator } from "./core/Simulator";
 import { ElementRegistry } from "./elements/ElementRegistry";
 import type { SimElement } from "./elements/SimElement";
@@ -10,6 +11,7 @@ const toolbar = document.getElementById("toolbar") as HTMLElement;
 const infobar = document.getElementById("infobar") as HTMLElement;
 const infopanel = document.getElementById("infopanel") as HTMLElement;
 
+loadDisplaySettings();
 const sim = new Simulator({ canvas, toolbar, infobar, infopanel });
 sim.init();
 loadDemoCircuit(sim);

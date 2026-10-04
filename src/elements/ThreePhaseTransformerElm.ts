@@ -3,7 +3,7 @@ import { Graphics } from "../ui/Graphics";
 import { Point } from "../geom/Point";
 import { EditInfo } from "./EditInfo";
 import { registerElement } from "./ElementRegistry";
-import { getShortUnitText, round4 } from "../util/format";
+import { getShortUnitText, formatNumber } from "../util/format";
 import { Complex } from "../core/Complex";
 import type { SimulationManager } from "../core/SimulationManager";
 
@@ -444,7 +444,7 @@ export class ThreePhaseTransformerElm extends SimElement {
     const name = this.displayName();
     g.drawString(name, center.x - g.measureWidth(name) / 2, center.y - 2);
     g.setFontSize(10);
-    const rt = "n=" + round4(this.ratio);
+    const rt = "n=" + formatNumber(this.ratio);
     g.drawString(rt, center.x - g.measureWidth(rt) / 2, center.y + 12);
   }
 
@@ -513,14 +513,13 @@ export class ThreePhaseTransformerElm extends SimElement {
 
   // --- info panel: every phase, grouped by side ------------------------------
 
-  /** Magnitude with an SI prefix, no unit (the row label says V or I), at 4
-   *  decimal places with trailing zeros stripped, e.g. 0.8564 → "856.4m". */
+  /** Magnitude using display preferences; the row label supplies V or I. */
   private fmt(x: number): string {
     return getShortUnitText(x, "");
   }
   /** Compact polar "mag∠deg°" (no unit) so three phases fit on one line. */
   private polar(c: Complex): string {
-    const deg = c.abs() < 1e-14 ? "0" : round4((c.arg() * 180) / Math.PI);
+    const deg = formatNumber(c.abs() < 1e-14 ? 0 : (c.arg() * 180) / Math.PI);
     return this.fmt(c.abs()) + "∠" + deg + "°";
   }
   // Monospace row: "Lbl  A <val>   B <val>   C <val>" with padded cells so the
@@ -535,7 +534,7 @@ export class ThreePhaseTransformerElm extends SimElement {
     const v = (i: number): string => this.fmt(this.volts[i]);
     const a = (i: number): string => this.fmt(this.lineCurrent(i));
     return [
-      "3φ Transformer (" + this.displayName() + ")  n=" + round4(this.ratio),
+      "3φ Transformer (" + this.displayName() + ")  n=" + formatNumber(this.ratio),
       this.phaseRow("Vp", [v(0), v(1), v(2)]),
       this.phaseRow("Vs", [v(3), v(4), v(5)]),
       this.phaseRow("Ip", [a(0), a(1), a(2)]),
@@ -547,7 +546,7 @@ export class ThreePhaseTransformerElm extends SimElement {
     const v = (i: number): string => this.polar(this.voltsPhasor[i]);
     const a = (i: number): string => this.polar(this.lineCurrentPhasor(i));
     return [
-      "3φ Transformer (" + this.displayName() + ")  n=" + round4(this.ratio),
+      "3φ Transformer (" + this.displayName() + ")  n=" + formatNumber(this.ratio),
       this.phaseRow("Vp", [v(0), v(1), v(2)]),
       this.phaseRow("Vs", [v(3), v(4), v(5)]),
       this.phaseRow("Ip", [a(0), a(1), a(2)]),

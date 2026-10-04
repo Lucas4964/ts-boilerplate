@@ -3,7 +3,7 @@ import { Graphics } from "../ui/Graphics";
 import { Point } from "../geom/Point";
 import { EditInfo } from "./EditInfo";
 import { registerElement } from "./ElementRegistry";
-import { getUnitText, getShortUnitText, formatPolar, round4 } from "../util/format";
+import { getUnitText, getShortUnitText, formatPolar, formatNumber } from "../util/format";
 import { Complex } from "../core/Complex";
 import type { SimulationManager } from "../core/SimulationManager";
 
@@ -55,10 +55,14 @@ const Y_OPEN = 1e-9; // "not initialised yet": near-open, so a solve returns Voc
 const Y_MAX = 1e6; // saturation clamp (|Z| ≥ 1 µΩ) — graceful voltage collapse
 const V_EPS = 1e-9; // control voltage below this = not initialised
 
+export type PowerInputMode = "p-pf" | "p-q";
+
 export class ControlledImpedanceElm extends SimElement {
   power = 1000; // target active power P (W)
   powerFactor = 1; // target |PF|, 0 < PF ≤ 1
   lagging = true; // true = inductive (current lags), false = capacitive
+  inputMode: PowerInputMode = "p-pf";
+  reactivePowerValue = 0;
 
   private yUsed: Complex = Complex.ZERO; // admittance actually stamped
   /** Newton unknown (see PowerControl): the |V| this element assumes when it
@@ -69,6 +73,11 @@ export class ControlledImpedanceElm extends SimElement {
   private controlV = 0;
   private saturated = false;
   private notConverged = false;
+
+  /** Whether the last solve represents the requested load, rather than its numerical limit. */
+  get hasValidPhasorOperatingPoint(): boolean {
+    return !this.notConverged && !this.saturated;
+  }
 
   override getType(): string {
     return "ControlledImpedanceElm";
@@ -86,9 +95,10 @@ export class ControlledImpedanceElm extends SimElement {
   }
 
   /** Reactive power absorbed, signed: + inductive (lagging), − capacitive. */
-  private reactivePower(): number {
-    const pf = Math.min(1, Math.max(1e-6, this.powerFactor));
-    const q = this.power * (Math.sqrt(1 - pf * pf) / pf); // P·tan(acos(PF))
+  reactivePower(): number {
+    if (this.inputMode === "p-q") return this.reactivePowerValue;
+    const pf = this.powerFactor;
+    const q = this.power * (Math.sqrt(1 - pf * pf) / pf);
     return this.lagging ? q : -q;
   }
 
@@ -114,13 +124,16 @@ export class ControlledImpedanceElm extends SimElement {
   // function of the control variable, so it never re-arms phasorDirty and the
   // result is already consistent when the solve returns.
   override stampPhasor(sim: SimulationManager): void {
-    const y = this.controlV > V_EPS ? this.admittanceFor(this.controlV) : new Complex(Y_OPEN, 0);
+    const isOpen = this.power === 0 && this.reactivePower() === 0;
+    const y = isOpen ? Complex.ZERO : this.controlV > V_EPS ? this.admittanceFor(this.controlV) : new Complex(Y_OPEN, 0);
+    if (isOpen) this.saturated = false;
     this.yUsed = y;
     sim.stampAdmittance(this.nodes[0], this.nodes[1], y);
-    this.notConverged = !sim.powerFlowConverged;
+    this.notConverged = !isOpen && !sim.powerFlowConverged;
   }
 
-  override powerControl(): PowerControl {
+  override powerControl(): PowerControl | null {
+    if (this.power === 0 && this.reactivePower() === 0) return null;
     return {
       setControlV: (v: number) => {
         this.controlV = v;
@@ -174,40 +187,77 @@ export class ControlledImpedanceElm extends SimElement {
   // --- editing / info -------------------------------------------------------
 
   override getEditInfo(n: number): EditInfo | null {
-    if (n === 0) return new EditInfo("Active Power P (W)", this.power);
-    if (n === 1) return EditInfo.precise("Power Factor (0-1)", this.powerFactor);
-    if (n === 2) {
+    if (n === 0) return EditInfo.choice("Specify load by", ["P + PF", "P + Q"], this.inputMode === "p-pf" ? 0 : 1);
+    if (n === 1) return EditInfo.precise("Active Power P (W)", this.power);
+    if (n === 2) return this.inputMode === "p-q"
+      ? EditInfo.precise("Reactive Power Q (var)", this.reactivePowerValue)
+      : EditInfo.precise("Power Factor (0-1)", this.powerFactor);
+    if (n === 3 && this.inputMode === "p-pf") {
       return EditInfo.choice("Type", ["Inductive (lagging)", "Capacitive (leading)"], this.lagging ? 0 : 1);
     }
     return null;
   }
   override setEditValue(n: number, value: number): void {
-    if (n === 0 && value > 0) this.power = value;
-    // PF = 0 would mean P = 0 with Q ≠ 0 — not representable here.
-    else if (n === 1 && value > 0 && value <= 1) this.powerFactor = value;
-    // The control value stays as a warm start; Newton re-converges to the new target.
+    if (this.validateEditValue(n, value)) return;
+    if (n === 1) this.power = value;
+    else if (n === 2 && this.inputMode === "p-q") this.reactivePowerValue = value;
+    else if (n === 2) this.powerFactor = value;
   }
   override setEditChoice(n: number, choiceIndex: number): void {
-    if (n === 2) this.lagging = choiceIndex === 0;
+    if (this.validateEditChoice(n, choiceIndex)) return;
+    if (n === 0) {
+      const mode = choiceIndex === 0 ? "p-pf" : "p-q";
+      if (mode === this.inputMode) return;
+      const q = this.reactivePower();
+      this.reactivePowerValue = q;
+      if (mode === "p-pf") {
+        this.powerFactor = this.power / Math.hypot(this.power, q);
+        this.lagging = q >= 0;
+      }
+      this.inputMode = mode;
+    } else if (n === 3) this.lagging = choiceIndex === 0;
+  }
+
+  override validateEditValue(n: number, value: number): string | null {
+    if (!Number.isFinite(value)) return "Enter a finite number.";
+    if (n === 1 && (value < 0 || (this.inputMode === "p-pf" && value === 0))) {
+      return this.inputMode === "p-pf" ? "P must be greater than zero in P + PF mode." : "P must be zero or positive.";
+    }
+    if (n === 2 && this.inputMode === "p-pf" && (value <= 0 || value > 1)) return "PF must be greater than 0 and at most 1.";
+    return null;
+  }
+
+  override validateEditChoice(n: number, choice: number): string | null {
+    return n === 0 && choice === 0 && this.power === 0 ? "Set P greater than zero before choosing P + PF." : null;
+  }
+
+  override captureEditState(): () => void {
+    const attributes = this.getDumpAttributes();
+    return () => this.applyDumpAttributes(attributes);
   }
 
   override getDumpAttributes(): number[] {
-    return [this.power, this.powerFactor, this.lagging ? 1 : 0];
+    return [this.power, this.powerFactor, this.lagging ? 1 : 0, this.inputMode === "p-q" ? 1 : 0, this.reactivePowerValue];
   }
   override applyDumpAttributes(a: number[]): void {
-    if (a.length > 0 && a[0] > 0) this.power = a[0];
-    if (a.length > 1 && a[1] > 0 && a[1] <= 1) this.powerFactor = a[1];
+    this.inputMode = a[3] === 1 ? "p-q" : "p-pf";
+    if (Number.isFinite(a[0]) && !this.validateEditValue(1, a[0])) this.power = a[0];
+    if (Number.isFinite(a[1]) && a[1] > 0 && a[1] <= 1) this.powerFactor = a[1];
     if (a.length > 2) this.lagging = a[2] !== 0;
+    this.reactivePowerValue = Number.isFinite(a[4]) ? a[4] : 0;
   }
 
   private targetLine(): string {
-    const kind = this.lagging ? "inductive" : "capacitive";
-    return "Target: " + getUnitText(this.power, "W") + " @ PF " + round4(this.powerFactor) + " " + kind;
+    const q = this.reactivePower();
+    const kind = q === 0 ? "resistive" : q > 0 ? "inductive" : "capacitive";
+    return this.inputMode === "p-q"
+      ? "Target: P = " + getUnitText(this.power, "W") + ", Q = " + getUnitText(q, "var")
+      : "Target: " + getUnitText(this.power, "W") + " @ PF " + formatNumber(this.powerFactor) + " " + kind;
   }
 
   override getInfo(): string[] {
     return [
-      "Controlled Impedance (P, PF)",
+      "Constant Power Load",
       "Phasor mode only — open circuit in transient",
       this.targetLine(),
     ];
@@ -222,13 +272,14 @@ export class ControlledImpedanceElm extends SimElement {
     // Series equivalent Z = 1/Y (guard the pre-solve state where Y is still 0).
     const z = this.yUsed.abs() > 0 ? Complex.ONE.div(this.yUsed) : Complex.ZERO;
     const lines = [
-      "Controlled Impedance (P, PF)",
+      "Constant Power Load",
       this.targetLine(),
       "V = " + formatPolar(v, "V"),
       "I = " + formatPolar(i, "A"),
       "P = " + getUnitText(s.re, "W") + "   Q = " + getUnitText(s.im, "var"),
-      "PF = " + round4(Math.abs(pfActual)) + (s.im >= 0 ? " lag" : " lead"),
-      "Z eq = " + getUnitText(z.re, "Ω") + (z.im >= 0 ? " + j" : " − j") + getUnitText(Math.abs(z.im), "Ω"),
+      "PF = " + (smag === 0 ? "undefined" : formatNumber(Math.abs(pfActual)) + (s.im > 0 ? " lag" : s.im < 0 ? " lead" : "")),
+      this.yUsed.abs() === 0 ? "Z eq = open" :
+        "Z eq = " + getUnitText(z.re, "Ω") + (z.im >= 0 ? " + j" : " − j") + getUnitText(Math.abs(z.im), "Ω"),
       "Y eq = " + getUnitText(this.yUsed.re, "S") + (this.yUsed.im >= 0 ? " + j" : " − j") + getUnitText(Math.abs(this.yUsed.im), "S"),
     ];
     // Two very different failures, deliberately worded apart: a real physical
@@ -253,7 +304,7 @@ export class ControlledImpedanceElm extends SimElement {
 
 registerElement({
   name: "ControlledImpedanceElm",
-  label: "Controlled Impedance (P, PF)",
+  label: "Constant Power Load",
   group: "Passive",
   dumpType: 210,
   ctor: (x, y) => new ControlledImpedanceElm(x, y),

@@ -38,6 +38,38 @@ always reflects the current code. **Node.js is the only prerequisite**
 scripts over that protocol — hence the tiny local server.) On macOS/Linux use
 `npm run dev` instead.
 
+## Display, Load Inputs and Copy/Paste
+
+- **Display** controls automatic engineering prefixes and exactly **0 to 12
+  decimal places** (including trailing zeros). The default is prefixes enabled
+  and four places. Preferences are saved in this browser and can be reset with
+  **Restore defaults**. They affect labels and results only, never the solver,
+  stored parameters or exported circuit data.
+- Property fields retain the full parameter precision and accept engineering
+  suffixes such as `4.7k`, `100n` and `2.2M`. Opening and confirming a dialog
+  without changing fields preserves the parameters.
+- **Constant Power Load** has a **P + PF / P + Q** selector in its edit dialog.
+  In P + Q, positive Q is inductive and negative Q is capacitive. P may be zero
+  for a purely reactive load; P = Q = 0 is open circuit. P + PF requires P > 0
+  and 0 < PF <= 1. Negative active power is not supported. Both modes remain
+  phasor-only. Mode and parameters survive export/import and undo; older load
+  records still load as P + PF.
+- **Edit > Copy/Paste**, the context menu, or **Ctrl/Cmd+C / Ctrl/Cmd+V** copy
+  the selected elements within the current tab. After Paste, move the preview
+  and click to place it on the grid; Escape or right-click cancels. A pasted
+  group is selected and can be undone in one step. Control links inside the
+  copied group point to the new elements; links outside it keep their original
+  target while it exists. Text fields keep their normal clipboard shortcuts.
+
+Run `npm test` for focused numerical, formatting, serialization and clipboard
+regression tests, and `npm run build` for type checking and production output.
+
+Import and Export use multiline text dialogs to preserve one element per line.
+Import also recovers records concatenated by older single-line dialogs, even
+without spaces between records. Invalid text displays an error and leaves the
+current circuit intact; successful imports can be undone. The analysis mode
+and global phasor frequency remain the current toolbar settings.
+
 ## Using it
 
 - **Toolbar:** Run/Stop, Reset, a **Select** tool, one button per element, Delete,
@@ -190,9 +222,8 @@ scripts over that protocol — hence the tiny local server.) On macOS/Linux use
   strings like `4.7k`, `100n`, `2.2M`. The **coupling coefficient** is shown at
   **full precision** (no rounding) — it is sensitive enough that `0.9999999` must
   not collapse to `1`.
-- **Number display:** computed quantities show **up to 4 decimal places** with
-  trailing zeros trimmed (`6.5000` → `6.5`, `5.0000` → `5`), in the info panel,
-  the on-canvas value labels, and the polar readouts.
+- **Number display:** the Display menu controls prefixes and fixed decimal
+  places in the info panel, on-canvas labels, and polar readouts.
 - **Keys:** Space = run/stop, Delete = remove selected, Ctrl/Cmd+Z = undo,
   `+`/`−` = zoom, `0`/Home = reset view, Esc = Select tool. **Insertion shortcuts**
   (case-insensitive): **W** = Wire, **R** = Resistor, **L** = Inductor,
@@ -372,11 +403,12 @@ magnetic coupling of a 3-limb core); leakage is tied to the coupling coefficient
 raise `k` toward 1 for a near-ideal 1:1. A **Δ–Δ at exactly `k = 1`** leaves the
 delta circulating current indeterminate (singular) — use a realistic `k < 1`.
 
-### Controlled impedance (P, PF) — phasor only
+### Constant power load (P/PF or P/Q) — phasor only
 
-`Controlled Impedance (P, PF)` is a load specified by **what it consumes** rather
+`Constant Power Load` is a load specified by **what it consumes** rather
 than by an impedance value: you set the **active power P** and the **power
-factor** (inductive/lagging or capacitive/leading), and the impedance retunes
+factor** (inductive/lagging or capacitive/leading), or enter **P and signed Q**
+directly. The impedance retunes
 itself against whatever voltage it sees, so P and PF hold as the circuit voltage
 changes. It is the **constant-PQ load** of power-flow programs — neither Falstad
 nor PSpice ships an equivalent primitive.
@@ -453,6 +485,44 @@ Validated: `100 V` straight across a `1 kW, PF 1` load → exactly `P = 1 kW`,
 root of `V² − 100V + 1000 = 0`; `PF = 0.8` gives `Q = ±750 var` at `∓36.87°`; and
 with the source swept `100 → 150 → 220 V` the load holds `P = 1500 W, PF = 0.9`
 while its impedance and current adapt.
+
+## Source input impedance
+
+Selecting an AC voltage source in Phasor mode shows **Zin (V/I)** in rectangular
+form and **Zin polar**. The ratio uses solved terminal voltage and supplied
+current, including the feeder and loads at their current operating point.
+For constant-power loads it changes as the operating voltage changes; it is
+not a Thevenin impedance or a maximum-power estimate.
+
+Zin is unavailable during pending/failed analyses or when active PQ loads have
+not converged or reached their numerical admittance limit. Exactly zero current
+is reported as undefined. Very small finite currents can yield very large finite
+impedances; the solver's existing GMIN regularization can influence near-open
+circuit readings. Display settings affect only the text, never this calculation.
+
+## Series R-L sections
+
+**Components > Series R-L Section...** creates a resistor and an inductor in
+series from catalog resistance and inductive reactance per unit length, defaulting
+to `ohm/km`. Choose a shared parameter base (`m`, `km`, `ft`, or `1000 ft`) and
+an independent length unit (`m`, `km`, or `ft`). Inputs accept engineering suffixes.
+The editable catalog reference frequency defaults to `60 Hz`; it is independent
+of the simulation frequency. The inductor receives `L = X_total / (2*pi*f_catalog)`.
+
+For example, `0.441 ohm/km`, `0.3213 ohm/km`, and `380 m` at a catalog frequency
+of `60 Hz` produce `0.16758 ohm`, `0.122094 ohm` of reactance, and approximately
+`0.000323864 H` of inductance. Changing the simulation frequency later changes
+the inductor's reactance, not its stored inductance. All inputs and totals must be finite
+and greater than zero. Display rounding never changes the component values.
+
+Create starts a grid-aligned cursor preview; left-click places both components,
+while Esc or right-click cancels. Placement is one undo action and does not
+replace the copy/paste clipboard. The components remain independently editable.
+The physical length affects electrical values, not the drawing length.
+
+The last confirmed conductor parameters, catalog frequency and units are remembered only for the
+current page session. Reopening starts with a blank length; cancelling a dialog
+preserves the previous settings, and reloading the page clears them.
 
 ## License
 

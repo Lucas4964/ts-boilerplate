@@ -78,6 +78,18 @@ export class VoltageElm extends SimElement {
     return Complex.fromPolar(this.maxVoltage, this.phaseShift);
   }
 
+  /** Operating-point impedance of the network fed by this source, not Thevenin impedance. */
+  getInputImpedancePhasor(): Complex | null {
+    if (this.waveform !== VoltageElm.WF_AC) return null;
+    const v = this.getVoltageDiffPhasor();
+    const i = this.getCurrentPhasor();
+    if (![v.re, v.im, i.re, i.im].every(Number.isFinite) || (i.re === 0 && i.im === 0)) return null;
+    // Normalize the operands so squaring a tiny/large current cannot lose the quotient.
+    const scale = Math.max(Math.abs(i.re), Math.abs(i.im));
+    const z = new Complex(v.re / scale, v.im / scale).div(new Complex(i.re / scale, i.im / scale));
+    return Number.isFinite(z.re) && Number.isFinite(z.im) && Number.isFinite(z.abs()) ? z : null;
+  }
+
   // Phasor mode: an independent source is its phasor. The per-source frequency
   // is ignored here — the phasor solve uses the single global analysis frequency.
   // A DC source has no AC phasor, so it is killed (short circuit, 0 V) per

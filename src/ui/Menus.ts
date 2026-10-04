@@ -1,5 +1,6 @@
 import type { Simulator } from "../core/Simulator";
 import { ElementRegistry } from "../elements/ElementRegistry";
+import { DEFAULT_DISPLAY_SETTINGS, getDisplaySettings, setDisplaySettings } from "../util/format";
 
 // Names that stay as toolbar buttons (Wire and Ground); everything else moves
 // into the menu-bar dropdowns.
@@ -10,16 +11,19 @@ const TOOLBAR_ELEMENTS = new Set(["WireElm", "GroundElm"]);
 interface MenuItem {
   label: string;
   mode?: string;
+  command?: string;
   sub?: MenuItem[];
 }
 const MENU_BAR: { label: string; items: MenuItem[] }[] = [
+  { label: "Edit", items: [{ label: "Copy", command: "copy" }, { label: "Paste", command: "paste" }] },
   {
     label: "Components",
     items: [
       { label: "Resistor", mode: "ResistorElm" },
       { label: "Capacitor", mode: "CapacitorElm" },
       { label: "Inductor", mode: "InductorElm" },
-      { label: "Controlled Impedance (P, PF)", mode: "ControlledImpedanceElm" },
+      { label: "Series R-L Section...", command: "create:series-rl" },
+      { label: "Constant Power Load", mode: "ControlledImpedanceElm" },
       {
         label: "Transformers",
         sub: [
@@ -212,6 +216,12 @@ export class Menus {
         nav.querySelectorAll(".menu.open").forEach((m) => m.classList.remove("open"));
       }
     });
+    nav.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        nav.querySelectorAll(".menu.open").forEach((menu) => menu.classList.remove("open"));
+        e.stopPropagation();
+      }
+    });
 
     for (const menuDef of MENU_BAR) {
       const menuEl = document.createElement("div");
@@ -222,6 +232,12 @@ export class Menus {
       header.addEventListener("click", (e) => {
         e.stopPropagation();
         const isOpen = menuEl.classList.contains("open");
+        menuEl.querySelectorAll<HTMLElement>("[data-command]").forEach((item) => {
+          const enabled = item.dataset.command === "copy" ? this.sim.commands.canCopy
+            : item.dataset.command === "paste" ? this.sim.commands.canPaste : true;
+          item.classList.toggle("item-disabled", !enabled);
+          item.setAttribute("aria-disabled", String(!enabled));
+        });
         // Close all open menus first, then toggle this one.
         nav.querySelectorAll(".menu.open").forEach((m) => m.classList.remove("open"));
         if (!isOpen) menuEl.classList.add("open");
@@ -236,7 +252,61 @@ export class Menus {
       nav.appendChild(menuEl);
     }
 
+    nav.appendChild(this.buildDisplayMenu());
     return nav;
+  }
+
+  private buildDisplayMenu(): HTMLElement {
+    const menu = document.createElement("div");
+    menu.className = "menu";
+    const header = document.createElement("button");
+    header.textContent = "Display";
+    header.setAttribute("aria-expanded", "false");
+    header.addEventListener("click", () => {
+      const open = menu.classList.contains("open");
+      this.menuBar.querySelectorAll(".menu.open").forEach((m) => m.classList.remove("open"));
+      menu.classList.toggle("open", !open);
+      header.setAttribute("aria-expanded", String(!open));
+      if (!open) {
+        panel.style.left = Math.min(0, window.innerWidth - 8 - menu.getBoundingClientRect().left - panel.offsetWidth) + "px";
+      }
+    });
+    const panel = document.createElement("div");
+    panel.className = "dropdown display-settings";
+    const prefixLabel = document.createElement("label");
+    const prefixes = document.createElement("input");
+    prefixes.type = "checkbox";
+    prefixes.checked = getDisplaySettings().engineeringPrefixes;
+    prefixes.addEventListener("change", () => setDisplaySettings({ engineeringPrefixes: prefixes.checked }));
+    prefixLabel.append(prefixes, " Automatic prefixes");
+    const decimalLabel = document.createElement("label");
+    decimalLabel.textContent = "Decimal places";
+    const decimals = document.createElement("input");
+    decimals.type = "number";
+    decimals.min = "0";
+    decimals.max = "12";
+    decimals.step = "1";
+    decimals.value = String(getDisplaySettings().decimalPlaces);
+    decimals.addEventListener("input", () => {
+      const value = decimals.valueAsNumber;
+      const valid = Number.isInteger(value) && value >= 0 && value <= 12;
+      decimals.setCustomValidity(valid ? "" : "Choose an integer from 0 to 12.");
+      decimals.setAttribute("aria-invalid", String(!valid));
+      if (valid) setDisplaySettings({ decimalPlaces: value });
+    });
+    decimalLabel.appendChild(decimals);
+    const reset = document.createElement("button");
+    reset.textContent = "Restore defaults";
+    reset.addEventListener("click", () => {
+      setDisplaySettings(DEFAULT_DISPLAY_SETTINGS);
+      prefixes.checked = DEFAULT_DISPLAY_SETTINGS.engineeringPrefixes;
+      decimals.value = String(DEFAULT_DISPLAY_SETTINGS.decimalPlaces);
+      decimals.setCustomValidity("");
+      decimals.setAttribute("aria-invalid", "false");
+    });
+    panel.append(prefixLabel, decimalLabel, reset);
+    menu.append(header, panel);
+    return menu;
   }
 
   private buildMenuItems(parent: HTMLElement, items: MenuItem[]): void {
@@ -251,6 +321,15 @@ export class Menus {
         subUl.className = "sub-dropdown";
         this.buildMenuItems(subUl, item.sub);
         li.appendChild(subUl);
+      } else if (item.command) {
+        const command = item.command;
+        li.textContent = item.label;
+        li.dataset.command = command;
+        li.addEventListener("click", () => {
+          if (li.classList.contains("item-disabled")) return;
+          this.menuBar.querySelectorAll(".menu.open").forEach((m) => m.classList.remove("open"));
+          this.sim.commands.perform(command);
+        });
       } else if (item.mode) {
         const mode = item.mode;
         li.textContent = item.label;

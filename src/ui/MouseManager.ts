@@ -3,6 +3,8 @@ import { SimElement } from "../elements/SimElement";
 import { ControlledSourceElm } from "../elements/ControlledSourceElm";
 import { ElementRegistry } from "../elements/ElementRegistry";
 import { EditDialog } from "./EditDialog";
+import { CircuitTextDialog } from "./CircuitTextDialog";
+import { SeriesRLDialog } from "./SeriesRLDialog";
 import { ContextMenu } from "./ContextMenu";
 import { Rectangle, distanceSq } from "../geom/Point";
 
@@ -17,7 +19,52 @@ const HANDLE_HIT_PX = 12;
 // expands or compresses the element; the middle or right button pans the view
 // and the wheel zooms it. Double-click edits properties.
 export class MouseManager {
+  pastePreview: SimElement[] = [];
+  private pasteAnchor = { x: 0, y: 0 };
+  private lastPointer: { x: number; y: number } | null = null;
+  private rightClickStart: { x: number; y: number } | null = null;
+
+  startPaste(elements: SimElement[]): void {
+    this.startPlacement(elements);
+  }
+
+  startPlacement(elements: SimElement[]): void {
+    this.cancelControlPick();
+    this.sim.setMouseMode("select");
+    if (!elements.length) return;
+    for (const el of elements) el.selected = true;
+    this.pastePreview = elements;
+    const minX = Math.min(...elements.map((el) => Math.min(el.x, el.x2)));
+    const minY = Math.min(...elements.map((el) => Math.min(el.y, el.y2)));
+    this.pasteAnchor = { x: this.sim.snap(minX), y: this.sim.snap(minY) };
+    const rect = this.sim.canvas.getBoundingClientRect();
+    const pointer = this.lastPointer ?? { x: rect.width / 2, y: rect.height / 2 };
+    this.positionPaste(this.sim.toWorldX(pointer.x), this.sim.toWorldY(pointer.y));
+  }
+
+  cancelPaste(): void { this.pastePreview = []; }
+
+  private positionPaste(x: number, y: number): void {
+    const gx = this.sim.snap(x);
+    const gy = this.sim.snap(y);
+    const dx = gx - this.pasteAnchor.x;
+    const dy = gy - this.pasteAnchor.y;
+    for (const el of this.pastePreview) el.move(dx, dy);
+    this.pasteAnchor = { x: gx, y: gy };
+  }
+
+  private commitPaste(): void {
+    if (!this.pastePreview.length) return;
+    this.sim.commands.pushUndo();
+    this.sim.clearSelection();
+    this.sim.elmList.push(...this.pastePreview);
+    this.pastePreview = [];
+    this.sim.needAnalyze();
+  }
   private sim: Simulator;
+  private get dialogOpen(): boolean {
+    return EditDialog.isOpen || CircuitTextDialog.isOpen || SeriesRLDialog.isOpen;
+  }
   private draggingNew: SimElement | null = null;
   private movingElement: SimElement | null = null;
   private movingGroup = false; // true when dragging a rubber-band multi-selection
@@ -53,6 +100,7 @@ export class MouseManager {
     const c = this.sim.canvas;
     c.addEventListener("pointerdown", (e) => this.onDown(e));
     c.addEventListener("pointermove", (e) => this.onMove(e));
+    c.addEventListener("pointerleave", () => { this.lastPointer = null; });
     c.addEventListener("pointerup", (e) => this.onUp(e));
     c.addEventListener("dblclick", (e) => this.onDoubleClick(e));
     c.addEventListener("wheel", (e) => this.onWheel(e), { passive: false });
@@ -72,6 +120,18 @@ export class MouseManager {
   }
 
   private onDown(e: PointerEvent): void {
+    if (this.dialogOpen) return;
+    this.lastPointer = this.screenPos(e);
+    if (this.pastePreview.length && (e.button === 0 || e.button === 2)) {
+      if (e.button === 2) this.cancelPaste();
+      else {
+        const w = this.worldPos(e);
+        this.positionPaste(w.x, w.y);
+        this.commitPaste();
+      }
+      e.preventDefault();
+      return;
+    }
     // Middle button always pans. Right button: in a placement tool it exits the
     // tool (so a Wire chain ends on right-click); in Select it pans.
     if (e.button === 1 || e.button === 2) {
@@ -101,6 +161,7 @@ export class MouseManager {
         }
       }
       const s = this.screenPos(e);
+      this.rightClickStart = e.button === 2 ? { x: e.clientX, y: e.clientY } : null;
       this.panning = true;
       this.lastSX = s.x;
       this.lastSY = s.y;
@@ -201,6 +262,13 @@ export class MouseManager {
   }
 
   private onMove(e: PointerEvent): void {
+    if (this.dialogOpen) return;
+    this.lastPointer = this.screenPos(e);
+    if (this.pastePreview.length && !this.panning) {
+      const w = this.worldPos(e);
+      this.positionPaste(w.x, w.y);
+      return;
+    }
     if (this.panning) {
       const s = this.screenPos(e);
       this.sim.pan(s.x - this.lastSX, s.y - this.lastSY);
@@ -262,6 +330,11 @@ export class MouseManager {
   }
 
   private onUp(e: PointerEvent): void {
+    if (this.dialogOpen) return;
+    if (this.rightClickStart && Math.hypot(e.clientX - this.rightClickStart.x, e.clientY - this.rightClickStart.y) < 3) {
+      ContextMenu.open(this.sim, e.clientX, e.clientY);
+    }
+    this.rightClickStart = null;
     if (this.panning) {
       this.panning = false;
       this.sim.canvas.style.cursor = "";
@@ -301,6 +374,7 @@ export class MouseManager {
   }
 
   private onWheel(e: WheelEvent): void {
+    if (this.dialogOpen) return;
     e.preventDefault();
     const s = this.screenPos(e);
     const factor = e.deltaY < 0 ? 1.1 : 1 / 1.1;
@@ -308,6 +382,7 @@ export class MouseManager {
   }
 
   private onDoubleClick(e: MouseEvent): void {
+    if (this.dialogOpen) return;
     const w = this.worldPos(e);
     const hit = this.findElementAt(w.x, w.y);
     if (hit) {

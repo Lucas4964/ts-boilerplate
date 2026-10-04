@@ -1,117 +1,52 @@
 import type { Simulator } from "../core/Simulator";
 import { SimElement } from "../elements/SimElement";
 import { ControlledSourceElm } from "../elements/ControlledSourceElm";
+import { ElementRegistry } from "../elements/ElementRegistry";
 import { parseUnit, formatForEdit } from "../util/format";
 
-// A real modal property editor (replaces the old window.prompt loop). It reads
-// the element's getEditInfo() descriptors into labelled text fields, applies
-// changes live as you type, and commits on OK / reverts on Cancel. This is the
-// boilerplate's analog of CircuitJS's EditDialog.
-//
-// Fields may be read-only (EditInfo.disabled — shown but never written, e.g. an
-// AC source's frequency in phasor mode) or carry a unit combobox
-// (EditInfo.unitChoices — e.g. an inductor entered as Ω or H in phasor mode).
 export class EditDialog {
   private static current: EditDialog | null = null;
 
   static open(sim: Simulator, el: SimElement): void {
     EditDialog.current?.cancel();
-    // Make the element's mode-aware getEditInfo() see the current analysis mode
-    // and frequency, then let it reset any transient edit-UI state (unit combos).
+    sim.mouse.cancelPaste();
     SimElement.analysisMode = sim.sim.analysisMode;
     SimElement.analysisFrequency = sim.sim.analysisFrequency;
     el.beginEdit();
-
-    const fields: number[] = [];
-    for (let i = 0; el.getEditInfo(i) !== null; i++) fields.push(i);
-    if (fields.length === 0) return; // nothing editable
-    EditDialog.current = new EditDialog(sim, el, fields);
+    if (el.getEditInfo(0) === null) return;
+    EditDialog.current = new EditDialog(sim, el);
   }
 
-  private overlay: HTMLDivElement;
-  private rows: {
-    index: number;
-    input?: HTMLInputElement; // absent for pure-choice fields
-    disabled: boolean;
-    hasUnits: boolean;
-    isChoice: boolean;
-  }[] = [];
-  private readonly original: { value: number; unit: number; choice: number }[];
-  private readonly keyHandler: (e: KeyboardEvent) => void;
+  static get isOpen(): boolean { return EditDialog.current !== null; }
 
-  private constructor(
-    private sim: Simulator,
-    private el: SimElement,
-    fields: number[],
-  ) {
-    sim.commands.pushUndo();
-    this.original = fields.map((i) => {
-      const info = el.getEditInfo(i)!;
-      return { value: info.value, unit: info.unitChoiceIndex, choice: info.choiceIndex };
-    });
+  private overlay = document.createElement("div");
+  private fields = document.createElement("div");
+  private error = document.createElement("div");
+  private inputs: HTMLInputElement[] = [];
+  private changed = new Set<number>();
+  private original: { index: number; value: number; unit: number; choice: number; isChoice: boolean }[] = [];
+  private restore: (() => void) | null;
+  private undoSaved = false;
 
-    this.overlay = document.createElement("div");
+  private constructor(private sim: Simulator, private el: SimElement) {
+    this.restore = el.captureEditState();
+    for (let index = 0; ; index++) {
+      const info = el.getEditInfo(index);
+      if (!info) break;
+      this.original.push({ index, value: info.value, unit: info.unitChoiceIndex, choice: info.choiceIndex, isChoice: !!info.choices });
+    }
     this.overlay.className = "dialog-overlay";
-
+    this.overlay.setAttribute("role", "dialog");
+    this.overlay.setAttribute("aria-modal", "true");
+    this.overlay.setAttribute("aria-label", "Edit " + ElementRegistry.getLabel(el.getType()));
     const box = document.createElement("div");
     box.className = "dialog";
-
     const title = document.createElement("h2");
-    title.textContent = "Edit " + el.getType();
-    box.appendChild(title);
-
-    for (const index of fields) {
-      const info = el.getEditInfo(index)!;
-      const row = document.createElement("div");
-      row.className = "field";
-
-      const label = document.createElement("label");
-      label.textContent = info.name;
-
-      // Pure-choice field: a combobox only, no numeric input.
-      if (info.choices !== undefined && info.choices.length > 0) {
-        const select = document.createElement("select");
-        info.choices.forEach((c, i) => {
-          const opt = document.createElement("option");
-          opt.value = String(i);
-          opt.textContent = c;
-          if (i === info.choiceIndex) opt.selected = true;
-          select.appendChild(opt);
-        });
-        select.addEventListener("change", () => this.changeChoice(index, Number(select.value)));
-        row.append(label, select);
-        box.appendChild(row);
-        this.rows.push({ index, disabled: false, hasUnits: false, isChoice: true });
-        continue;
-      }
-
-      const input = document.createElement("input");
-      input.type = "text";
-      // Precise fields keep every digit (no rounding); others use a tidy
-      // engineering-notation string that still round-trips through parseUnit.
-      input.value = info.precise ? String(info.value) : formatForEdit(info.value);
-      input.disabled = info.disabled;
-      if (!info.disabled) input.addEventListener("input", () => this.applyLive());
-      row.append(label, input);
-
-      const hasUnits = info.unitChoices !== undefined && info.unitChoices.length > 0;
-      if (hasUnits) {
-        const select = document.createElement("select");
-        info.unitChoices!.forEach((u, i) => {
-          const opt = document.createElement("option");
-          opt.value = String(i);
-          opt.textContent = u;
-          if (i === info.unitChoiceIndex) opt.selected = true;
-          select.appendChild(opt);
-        });
-        select.addEventListener("change", () => this.changeUnit(index, input, Number(select.value)));
-        row.appendChild(select);
-      }
-
-      box.appendChild(row);
-      this.rows.push({ index, input, disabled: info.disabled, hasUnits, isChoice: false });
-    }
-
+    title.textContent = "Edit " + ElementRegistry.getLabel(el.getType());
+    this.error.className = "field-error";
+    this.error.setAttribute("role", "alert");
+    box.append(title, this.fields, this.error);
+    this.renderFields();
     const buttons = document.createElement("div");
     buttons.className = "buttons";
     const cancel = document.createElement("button");
@@ -123,87 +58,138 @@ export class EditDialog {
     ok.addEventListener("click", () => this.commit());
     buttons.append(cancel, ok);
     box.appendChild(buttons);
-
     this.overlay.appendChild(box);
-    this.overlay.addEventListener("pointerdown", (e) => {
-      if (e.target === this.overlay) this.cancel();
-    });
+    this.overlay.addEventListener("pointerdown", (e) => { if (e.target === this.overlay) this.cancel(); });
     document.body.appendChild(this.overlay);
+    this.inputs.find((input) => !input.disabled)?.focus();
+    window.addEventListener("keydown", this.onKey, true);
+  }
 
-    const first = this.rows.find((r) => r.input && !r.disabled)?.input;
-    first?.focus();
-    first?.select();
+  private saveUndo(index: number): void {
+    if (!this.undoSaved) {
+      this.sim.commands.pushUndo();
+      this.undoSaved = true;
+    }
+    this.changed.add(index);
+  }
 
-    this.keyHandler = (e: KeyboardEvent): void => {
-      if (e.key === "Enter") {
-        this.commit();
-        e.preventDefault();
-      } else if (e.key === "Escape") {
-        this.cancel();
-        e.preventDefault();
+  private renderFields(): void {
+    this.fields.replaceChildren();
+    this.inputs = [];
+    for (let index = 0; ; index++) {
+      const info = this.el.getEditInfo(index);
+      if (!info) break;
+      const row = document.createElement("div");
+      row.className = "field";
+      const label = document.createElement("label");
+      label.textContent = info.name;
+      const id = "edit-field-" + index;
+      label.htmlFor = id;
+      row.appendChild(label);
+      if (info.choices) {
+        const select = this.makeSelect(info.choices, info.choiceIndex);
+        select.id = id;
+        select.addEventListener("change", () => {
+          const choice = Number(select.value);
+          const problem = this.el.validateEditChoice(index, choice);
+          if (!this.validInputs() || problem) {
+            this.error.textContent = problem ?? "Correct the invalid field first.";
+            select.value = String(this.el.getEditInfo(index)!.choiceIndex);
+            return;
+          }
+          this.saveUndo(index);
+          this.el.setEditChoice(index, choice);
+          this.sim.needAnalyze();
+          if (this.el instanceof ControlledSourceElm && this.el.consumePickRequest()) {
+            this.close();
+            this.sim.mouse.startControlPick(this.el);
+            return;
+          }
+          this.error.textContent = "";
+          this.renderFields();
+          this.fields.querySelector<HTMLSelectElement>("#" + id)?.focus();
+        });
+        row.appendChild(select);
+      } else {
+        const input = document.createElement("input");
+        input.id = id;
+        input.type = "text";
+        input.value = formatForEdit(info.value);
+        input.disabled = info.disabled;
+        this.inputs.push(input);
+        input.addEventListener("input", () => {
+          const value = parseUnit(input.value);
+          const problem = this.el.validateEditValue(index, value);
+          input.setCustomValidity(problem ?? "");
+          input.setAttribute("aria-invalid", String(!!problem));
+          this.error.textContent = problem ?? "";
+          if (!problem) {
+            this.saveUndo(index);
+            this.el.setEditValue(index, value);
+            this.sim.needAnalyze();
+          }
+        });
+        row.appendChild(input);
+        if (info.unitChoices) {
+          const units = this.makeSelect(info.unitChoices, info.unitChoiceIndex);
+          units.setAttribute("aria-label", info.name + " unit");
+          units.addEventListener("change", () => {
+            if (!input.checkValidity()) {
+              units.value = String(this.el.getEditInfo(index)!.unitChoiceIndex);
+              input.reportValidity();
+              return;
+            }
+            this.saveUndo(index);
+            this.el.setEditUnit(index, Number(units.value));
+            input.value = formatForEdit(this.el.getEditInfo(index)!.value);
+            this.sim.needAnalyze();
+          });
+          row.appendChild(units);
+        }
       }
-    };
-    window.addEventListener("keydown", this.keyHandler, true);
-  }
-
-  /** Push current (editable) field values into the element so the canvas updates live. */
-  private applyLive(): void {
-    for (const { index, input, disabled } of this.rows) {
-      if (disabled || !input) continue; // read-only / pure-choice: nothing to write
-      const v = parseUnit(input.value);
-      if (!Number.isNaN(v)) this.el.setEditValue(index, v);
+      this.fields.appendChild(row);
     }
-    this.sim.needAnalyze();
   }
 
-  /** Pick a pure-choice option; may change topology, so re-analyze. */
-  private changeChoice(index: number, choiceIndex: number): void {
-    this.el.setEditChoice(index, choiceIndex);
-    // A controlled source's "Pick element…" choice closes the dialog and hands
-    // the interaction to the canvas: the next left-click binds the control.
-    if (this.el instanceof ControlledSourceElm && this.el.consumePickRequest()) {
-      this.commit();
-      this.sim.mouse.startControlPick(this.el);
-      return;
-    }
-    this.sim.needAnalyze();
+  private makeSelect(options: string[], selected: number): HTMLSelectElement {
+    const select = document.createElement("select");
+    options.forEach((text, index) => select.add(new Option(text, String(index), false, index === selected)));
+    return select;
   }
 
-  /** Switch a field's unit: commit the current value in the old unit (so it
-   *  converts to the stored physical value), then re-read it in the new unit. */
-  private changeUnit(index: number, input: HTMLInputElement, choiceIndex: number): void {
-    const v = parseUnit(input.value);
-    if (!Number.isNaN(v)) this.el.setEditValue(index, v);
-    this.el.setEditUnit(index, choiceIndex);
-    const info = this.el.getEditInfo(index);
-    if (info) input.value = formatForEdit(info.value);
-    this.sim.needAnalyze();
-  }
+  private validInputs(): boolean { return this.inputs.every((input) => input.checkValidity()); }
 
   private commit(): void {
-    this.applyLive();
+    const invalid = this.inputs.find((input) => !input.checkValidity());
+    if (invalid) { invalid.reportValidity(); return; }
     this.close();
   }
 
   private cancel(): void {
-    // Restore each field's original unit BEFORE its value, so a value captured
-    // in Ω isn't reinterpreted as H/F (which would corrupt the physical value).
-    for (let i = 0; i < this.rows.length; i++) {
-      const row = this.rows[i];
-      if (row.isChoice) {
-        this.el.setEditChoice(row.index, this.original[i].choice);
-        continue;
+    if (this.changed.size) {
+      if (this.restore) this.restore();
+      else for (const original of this.original) {
+        if (!this.changed.has(original.index)) continue;
+        if (original.isChoice) this.el.setEditChoice(original.index, original.choice);
+        else {
+          this.el.setEditUnit(original.index, original.unit);
+          this.el.setEditValue(original.index, original.value);
+        }
       }
-      if (row.disabled) continue;
-      if (row.hasUnits) this.el.setEditUnit(row.index, this.original[i].unit);
-      this.el.setEditValue(row.index, this.original[i].value);
+      this.sim.needAnalyze();
     }
-    this.sim.needAnalyze();
     this.close();
   }
 
+  private onKey = (e: KeyboardEvent): void => {
+    if (e.key === "Enter" && (e.target as HTMLElement)?.tagName !== "SELECT") {
+      this.commit(); e.preventDefault();
+    } else if (e.key === "Escape") { this.cancel(); e.preventDefault(); }
+    e.stopPropagation();
+  };
+
   private close(): void {
-    window.removeEventListener("keydown", this.keyHandler, true);
+    window.removeEventListener("keydown", this.onKey, true);
     this.overlay.remove();
     if (EditDialog.current === this) EditDialog.current = null;
   }

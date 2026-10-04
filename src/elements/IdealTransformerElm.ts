@@ -3,7 +3,7 @@ import { Graphics } from "../ui/Graphics";
 import { SimElement } from "./SimElement";
 import { EditInfo } from "./EditInfo";
 import { registerElement } from "./ElementRegistry";
-import { getUnitText, formatPolar, round4 } from "../util/format";
+import { getUnitText, formatPolar, formatNumber } from "../util/format";
 import { Complex } from "../core/Complex";
 import type { SimulationManager } from "../core/SimulationManager";
 
@@ -123,7 +123,7 @@ export class IdealTransformerElm extends TransformerElm {
     // Label always horizontal and BELOW the symbol (never over the coils),
     // centred on the bounding box regardless of orientation.
     const bb = this.boundingBox;
-    const label = "ideal n=" + round4(this.ratio);
+    const label = "ideal n=" + formatNumber(this.ratio);
     g.setColor(SimElement.valueColor);
     g.setFontSize(SimElement.valueFontSize);
     const w = g.measureWidth(label);
@@ -133,7 +133,7 @@ export class IdealTransformerElm extends TransformerElm {
   override getInfo(): string[] {
     return [
       "Ideal Transformer",
-      "n = " + round4(this.ratio),
+      "n = " + formatNumber(this.ratio),
       "I1 = " + getUnitText(this.currents[0], "A"),
       "I2 = " + getUnitText(this.currents[1], "A"),
       "V1 = " + getUnitText(this.volts[0] - this.volts[1], "V"),
@@ -143,7 +143,7 @@ export class IdealTransformerElm extends TransformerElm {
   override getInfoPhasor(): string[] {
     return [
       "Ideal Transformer",
-      "n = " + round4(this.ratio),
+      "n = " + formatNumber(this.ratio),
       "I1 = " + formatPolar(this.currentPhasor, "A"),
       "I2 = " + formatPolar(this.currentPhasor2, "A"),
       "V1 = " + formatPolar(this.voltsPhasor[0].sub(this.voltsPhasor[1]), "V"),

@@ -5,6 +5,8 @@ import type { Simulator } from "../core/Simulator";
 // outside click, Escape, or wheel/scroll. Items dispatch through CommandManager
 // so undo/analysis stay centralized.
 const ITEMS: { label: string; cmd: string }[] = [
+  { label: "Copy", cmd: "copy" },
+  { label: "Paste", cmd: "paste" },
   { label: "Rotate 90° right", cmd: "rotate:cw" },
   { label: "Rotate 90° left", cmd: "rotate:ccw" },
   { label: "Rotate 180°", cmd: "rotate:180" },
@@ -33,7 +35,11 @@ export class ContextMenu {
     for (const item of ITEMS) {
       const li = document.createElement("li");
       li.textContent = item.label;
+      const enabled = item.cmd === "paste" ? sim.commands.canPaste : sim.commands.canCopy;
+      li.classList.toggle("item-disabled", !enabled);
+      li.setAttribute("aria-disabled", String(!enabled));
       li.addEventListener("click", () => {
+        if (!enabled) return;
         this.sim.commands.perform(item.cmd);
         this.close();
       });

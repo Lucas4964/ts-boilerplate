@@ -1,7 +1,10 @@
 import type { Simulator } from "../core/Simulator";
 import { Graphics } from "./Graphics";
+import { GridRenderer } from "./GridRenderer";
 import { SimElement } from "../elements/SimElement";
-import { getUnitText } from "../util/format";
+import { VoltageElm } from "../elements/VoltageElm";
+import { ControlledImpedanceElm } from "../elements/ControlledImpedanceElm";
+import { getUnitText, formatPolar, formatRectangular } from "../util/format";
 
 // Owns the canvas and the animation loop. The loop mirrors CircuitJS's
 // updateCircuit(): analyze (if dirty) -> stamp (if needed) -> run -> draw,
@@ -9,6 +12,8 @@ import { getUnitText } from "../util/format";
 export class UIManager {
   private sim: Simulator;
   private dpr = 1;
+  private grid = new GridRenderer();
+  private infoRows: HTMLDivElement[] = [];
   cssWidth = 0;
   cssHeight = 0;
 
@@ -18,7 +23,15 @@ export class UIManager {
 
   init(): void {
     this.setCanvasSize();
-    window.addEventListener("resize", () => this.setCanvasSize());
+    this.updateInfoPanelPosition();
+    if (typeof ResizeObserver !== "undefined") {
+      const observer = new ResizeObserver(() => this.updateInfoPanelPosition());
+      observer.observe(this.sim.infobarEl);
+    }
+    window.addEventListener("resize", () => {
+      this.setCanvasSize();
+      this.updateInfoPanelPosition();
+    });
     requestAnimationFrame(this.loop);
   }
 
@@ -97,8 +110,14 @@ export class UIManager {
       this.dpr * s.originX,
       this.dpr * s.originY,
     );
-    this.drawGrid(g);
+    this.drawGrid();
     for (const e of s.elmList) e.draw(g);
+    if (s.mouse.pastePreview.length) {
+      ctx.save();
+      ctx.globalAlpha = 0.55;
+      for (const e of s.mouse.pastePreview) e.draw(g);
+      ctx.restore();
+    }
 
     // 3) rubber-band area-selection rectangle (dashed cyan), in world space
     const sel = s.mouse.selectionRect;
@@ -111,44 +130,57 @@ export class UIManager {
     }
   }
 
-  private drawGrid(g: Graphics): void {
+  private drawGrid(): void {
     const s = this.sim;
-    const step = s.gridSize;
-    if (step * s.scale < 6) return; // too dense to be useful when zoomed far out
-
-    // Only iterate over the grid points currently visible (in world coords).
-    const left = s.toWorldX(0);
-    const top = s.toWorldY(0);
-    const right = s.toWorldX(this.cssWidth);
-    const bottom = s.toWorldY(this.cssHeight);
-    const dot = 1 / s.scale; // keep dots ~1 device px regardless of zoom
-    g.setColor("#161616");
-    for (let x = Math.floor(left / step) * step; x <= right; x += step) {
-      for (let y = Math.floor(top / step) * step; y <= bottom; y += step) {
-        g.fillRect(x, y, dot, dot);
-      }
-    }
+    this.grid.draw(s.ctx, {
+      scale: s.scale, dpr: this.dpr, step: s.gridSize,
+      left: s.toWorldX(0), top: s.toWorldY(0),
+      width: this.cssWidth / s.scale, height: this.cssHeight / s.scale,
+    });
   }
 
   private updateInfobar(): void {
     const s = this.sim;
+    let text: string;
     if (s.mouse.pickingFor) {
-      s.infobarEl.textContent =
+      text =
         "⊕ Click an element to use as CONTROL for the " +
         s.mouse.pickingFor.getType().replace("Elm", "") +
         "  (Esc or right-click cancels)";
     } else if (s.sim.stopMessage) {
-      s.infobarEl.textContent = "⚠ " + s.sim.stopMessage;
+      text = "⚠ " + s.sim.stopMessage;
     } else {
       const zoom = Math.round(s.scale * 100);
       const left =
         s.sim.analysisMode === "phasor"
           ? `phasor    f = ${getUnitText(s.sim.analysisFrequency, "Hz")}`
-          : `t = ${s.sim.time.toExponential(3)} s    ${s.simRunning ? "running" : "paused"}`;
-      s.infobarEl.textContent =
+          : `t = ${getUnitText(s.sim.time, "s")}    ${s.simRunning ? "running" : "paused"}`;
+      text =
         `${left}    elements: ${s.elmList.length}    mode: ${s.mouseMode}    zoom: ${zoom}%`;
     }
+    if (s.infobarEl.textContent !== text) s.infobarEl.textContent = text;
     this.updateInfoPanel();
+  }
+
+  private updateInfoPanelPosition(): void {
+    const bottom = (this.sim.infobarEl.offsetHeight + 12) + "px";
+    if (this.sim.infopanelEl.style.bottom !== bottom) this.sim.infopanelEl.style.bottom = bottom;
+  }
+
+  private sourceImpedanceInfo(source: VoltageElm): string[] {
+    const s = this.sim;
+    if (s.sim.analysisMode !== "phasor" || source.waveform !== VoltageElm.WF_AC) return [];
+    const invalidLoad = s.elmList.some((el) => el instanceof ControlledImpedanceElm
+      && (el.power !== 0 || el.reactivePower() !== 0)
+      && (!s.sim.powerFlowConverged || !el.hasValidPhasorOperatingPoint));
+    if (s.analyzeFlag || s.sim.phasorDirty || s.sim.stopMessage !== null || invalidLoad) {
+      return ["Zin = unavailable (invalid operating point)"];
+    }
+    const current = source.getCurrentPhasor();
+    if (current.re === 0 && current.im === 0) return ["Zin = undefined (zero current)"];
+    const z = source.getInputImpedancePhasor();
+    return z ? ["Zin (V/I) = " + formatRectangular(z, "\u03a9"), "Zin polar = " + formatPolar(z, "\u03a9")]
+      : ["Zin = unavailable (non-finite result)"];
   }
 
   // Bottom-right panel showing the selected element's electrical quantities,
@@ -159,24 +191,29 @@ export class UIManager {
     const panel = s.infopanelEl;
     const sel = s.getSelected();
     if (!sel) {
-      panel.style.display = "none";
+      if (panel.style.display !== "none") panel.style.display = "none";
       return;
     }
     const lines = (s.sim.analysisMode === "phasor" ? sel.getInfoPhasor() : sel.getInfo()).slice();
     if (s.sim.analysisMode === "phasor") {
+      if (sel instanceof VoltageElm) lines.push(...this.sourceImpedanceInfo(sel));
       lines.push("fo = " + getUnitText(s.sim.analysisFrequency, "Hz"));
     } else {
       const fo = s.operatingFrequency();
       if (fo > 0) lines.push("fo = " + getUnitText(fo, "Hz"));
     }
 
-    panel.replaceChildren();
+    while (this.infoRows.length > lines.length) this.infoRows.pop()!.remove();
     for (let i = 0; i < lines.length; i++) {
-      const row = document.createElement("div");
-      row.className = i === 0 ? "ip-title" : "ip-row";
-      row.textContent = lines[i];
-      panel.appendChild(row);
+      let row = this.infoRows[i];
+      if (!row) {
+        row = document.createElement("div");
+        row.className = i === 0 ? "ip-title" : "ip-row";
+        this.infoRows.push(row);
+        panel.appendChild(row);
+      }
+      if (row.textContent !== lines[i]) row.textContent = lines[i];
     }
-    panel.style.display = "block";
+    if (panel.style.display !== "block") panel.style.display = "block";
   }
 }

@@ -1,5 +1,11 @@
 import type { Simulator } from "../core/Simulator";
 import { Serializer } from "../io/Serializer";
+import { ElementClipboard } from "../io/ElementClipboard";
+import { EditDialog } from "./EditDialog";
+import { CircuitTextDialog } from "./CircuitTextDialog";
+import { SeriesRLDialog } from "./SeriesRLDialog";
+import { createSeriesRL } from "../util/seriesRL";
+import type { SeriesRLSettings } from "../util/seriesRL";
 
 // Central command dispatch + keyboard shortcuts (mirrors CircuitJS's
 // CommandManager.menuPerformed). The menu and key handlers funnel through
@@ -8,6 +14,11 @@ import { Serializer } from "../io/Serializer";
 export class CommandManager {
   private sim: Simulator;
   private undoStack: string[] = [];
+  private clipboard = new ElementClipboard();
+  private seriesRLSettings: SeriesRLSettings | null = null;
+
+  get canPaste(): boolean { return this.clipboard.hasContent; }
+  get canCopy(): boolean { return this.sim.elmList.some((el) => el.selected); }
 
   constructor(sim: Simulator) {
     this.sim = sim;
@@ -18,7 +29,24 @@ export class CommandManager {
   }
 
   perform(cmd: string): void {
-    if (cmd === "toggle-run") this.sim.setSimRunning(!this.sim.simRunning);
+    if (EditDialog.isOpen || CircuitTextDialog.isOpen || SeriesRLDialog.isOpen) return;
+    if (cmd === "copy") {
+      this.clipboard.copy(this.sim.elmList.filter((el) => el.selected));
+      return;
+    }
+    if (cmd === "paste") {
+      if (this.canPaste) this.sim.mouse.startPaste(this.clipboard.createCopies(this.sim.elmList));
+      return;
+    }
+    if (cmd !== "zoom-in" && cmd !== "zoom-out" && cmd !== "reset-view") this.sim.mouse.cancelPaste();
+    if (cmd === "create:series-rl") {
+      SeriesRLDialog.open(this.seriesRLSettings, (params) => {
+        const elements = createSeriesRL(params, (v) => this.sim.snap(v));
+        this.sim.mouse.startPlacement(elements);
+        const { length: _length, ...settings } = params;
+        this.seriesRLSettings = settings;
+      });
+    } else if (cmd === "toggle-run") this.sim.setSimRunning(!this.sim.simRunning);
     else if (cmd === "reset") this.sim.resetSimulation();
     else if (cmd === "delete") {
       this.pushUndo();
@@ -89,17 +117,18 @@ export class CommandManager {
 
   private exportCircuit(): void {
     const text = Serializer.dump(this.sim.elmList);
-    window.prompt("Circuit text (copy):", text);
+    CircuitTextDialog.open("export", text);
   }
 
   private importCircuit(): void {
-    const text = window.prompt("Paste circuit text:");
-    if (text) {
+    CircuitTextDialog.open("import", "", (text) => {
+      const elements = Serializer.load(text);
+      if (!elements.length) throw new Error("Enter at least one circuit element.");
       this.pushUndo();
-      this.sim.elmList = Serializer.load(text);
+      this.sim.elmList = elements;
       this.sim.clearSelection();
       this.sim.needAnalyze();
-    }
+    });
   }
 
   // Single-key shortcuts that select an element-insertion tool (case-insensitive).
@@ -120,7 +149,14 @@ export class CommandManager {
   private onKey(e: KeyboardEvent): void {
     // ignore keys while typing in an input (e.g. the speed slider has focus)
     const target = e.target as HTMLElement | null;
-    if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) return;
+    if (EditDialog.isOpen || CircuitTextDialog.isOpen || SeriesRLDialog.isOpen || e.defaultPrevented) return;
+    if (target && (target.closest("input, textarea, select") || target.isContentEditable)) return;
+
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key.toLowerCase() === "c" || e.key.toLowerCase() === "v")) {
+      this.perform(e.key.toLowerCase() === "c" ? "copy" : "paste");
+      e.preventDefault();
+      return;
+    }
 
     // Component-insertion shortcuts: a plain letter (no modifiers) picks the tool.
     if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.length === 1) {
