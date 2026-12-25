@@ -3,6 +3,7 @@ import { UIManager } from "../ui/UIManager";
 import { MouseManager } from "../ui/MouseManager";
 import { CommandManager } from "../ui/CommandManager";
 import { Menus } from "../ui/Menus";
+import { ReportPanel } from "../ui/ReportPanel";
 import { SimElement } from "../elements/SimElement";
 import "../elements/index"; // side-effect: register all elements
 
@@ -30,6 +31,7 @@ export class Simulator {
   mouse: MouseManager;
   commands: CommandManager;
   menus: Menus;
+  report: ReportPanel;
 
   analyzeFlag = true; // circuit topology changed -> re-analyze
   simRunning = true;
@@ -60,6 +62,7 @@ export class Simulator {
     this.mouse = new MouseManager(this);
     this.commands = new CommandManager(this);
     this.menus = new Menus(this);
+    this.report = new ReportPanel(this);
   }
 
   init(): void {

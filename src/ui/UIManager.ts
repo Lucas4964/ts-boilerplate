@@ -73,9 +73,9 @@ export class UIManager {
     if (s.sim.analysisMode === "phasor") {
       // AC steady state: a single complex solve, recomputed only when the
       // circuit, frequency or a value changed. No time-stepping, no dot anim.
-      if (s.sim.phasorDirty && s.sim.stopMessage == null) {
-        s.sim.solvePhasor();
-      }
+      const solve = s.sim.phasorDirty && s.sim.stopMessage == null;
+      if (solve) s.sim.solvePhasor();
+      s.report.update(solve);
       SimElement.currentMult = 0;
     } else {
       if (s.sim.needsStamp && s.simRunning && s.sim.stopMessage == null) {
@@ -86,6 +86,7 @@ export class UIManager {
       }
       // dot-animation speed: proportional to current; 0 when paused
       SimElement.currentMult = s.simRunning && s.sim.stopMessage == null ? 60 * s.speed : 0;
+      s.report.update(false);
     }
 
     // Mirror the analysis state so each element's draw()/canvasValueText() can
@@ -125,6 +126,7 @@ export class UIManager {
     g.setColor("#ff4040");
     g.setLineWidth(2);
     for (const p of s.sim.badConnections) g.drawCircle(p.x, p.y, 6);
+    s.report.draw(g);
     s.mouse.pointPick?.points.forEach((p, i) => {
       g.setColor("#ffaa44");
       g.drawCircle(p.x, p.y, 8);

@@ -97,6 +97,8 @@ export class CommandManager {
         if (el.getOscillationFrequency() > 0) el.setEditValue(1, this.sim.sim.analysisFrequency);
       }
       this.sim.needAnalyze();
+    } else if (cmd === "analysis:report") {
+      if (this.sim.report.isOpen || this.canStudyPhasor) this.sim.report.toggle();
     } else if (cmd.startsWith("short-circuit:")) {
       if (this.canStudyPhasor) this.pickFault(Number(cmd.slice(14)));
     } else if (cmd.startsWith("rotate:")) this.rotateSelection(cmd.slice(7));

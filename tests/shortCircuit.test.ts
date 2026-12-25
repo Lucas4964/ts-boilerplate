@@ -121,6 +121,18 @@ test("bolted fault at the transformer terminals is In/Z% for a Dyn unit on an in
   assert.equal(shortCircuit(elements, 60, [block.getPost(0)], bolted)[0].current, Infinity);
 });
 
+test("without voltage the currents are zero and the impedances are still the real ones", () => {
+  const { elements, points } = substation(2, false);
+  for (const el of elements) if (el.getType() === "ResistorElm" && el.resistance < 0.1) el.resistance = 0.004; // equal phases
+  const [normal] = shortCircuit(elements, 60, points, bolted);
+  for (const shift of [0, 1.234]) { // exactly zero, and zero but for rounding: a delta sees no voltage
+    for (const el of elements) if (el.getType() === "ACVoltageElm") el.phaseShift = shift;
+    const [three, ab] = shortCircuit(elements, 60, points, bolted);
+    assert.ok(three.current < 1e-6 && ab.current < 1e-6);
+    near(three.impedance!.re, normal.impedance!.re, 1e-6); near(three.impedance!.im, normal.impedance!.im, 1e-6);
+  }
+});
+
 test("two-point faults include the return conductor; impossible requests are explained", () => {
   const elements = [make("ACVoltageElm", 0, 96, 0, 0, { voltage: 220 }), ground(0, 96), make("ResistorElm", 0, 0, 160, 0, { resistance: 0.3 }),
     make("ResistorElm", 0, 96, 160, 96, { resistance: 0.2 }), make("ResistorElm", 160, 0, 160, 96, { resistance: 10 })];

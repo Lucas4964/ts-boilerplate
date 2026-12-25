@@ -224,8 +224,16 @@ body {
   border-radius: 4px;
 }
 
+#main {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+}
+
 #canvas {
-  flex: 1 1 auto;
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
   display: block;
   background: var(--bg);
   touch-action: none; /* let us handle pointer gestures ourselves */
@@ -490,3 +498,28 @@ input[aria-invalid="true"] {
 .study-table th, .study-table td { padding: 5px 8px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--toolbar-border); }
 .study-table th { position: sticky; top: 0; background: #23262c; font-weight: 600; }
 .study-table th:first-child, .study-table td:first-child { text-align: left; }
+.study-table tr.selectable { cursor: pointer; }
+.study-table tr.selectable:hover, .study-table tr.selectable:focus { background: #2f343c; outline: none; }
+.study-table tr.over-limit td { color: #ff9c93; }
+.study-table select { background: #15171b; color: var(--toolbar-fg); border: 1px solid var(--toolbar-border); border-radius: 4px; font-size: 12px; }
+
+#report {
+  flex: 0 0 min(760px, 60vw);
+  min-width: 0;
+  overflow: hidden auto;
+  padding: 0 14px 14px;
+  background: #23262c;
+  color: var(--toolbar-fg);
+  border-left: 1px solid var(--accent);
+  font-size: 13px;
+}
+.report-table { overflow-x: auto; }
+#report h2 { margin: 0; font-size: 15px; flex: 1; }
+#report h3 { margin: 16px 0 6px; font-size: 13px; }
+#report .field-error { max-width: 100%; }
+.report-header { display: flex; align-items: center; gap: 8px; padding: 12px 0; position: sticky; top: 0; background: #23262c; z-index: 1; }
+.report-header button { background: #2a2d33; color: var(--toolbar-fg); border: 1px solid var(--toolbar-border); border-radius: 4px; padding: 5px 12px; font-size: 13px; cursor: pointer; }
+.report-header button:hover { border-color: var(--accent); }
+.report-header button:disabled { opacity: 0.45; cursor: not-allowed; }
+/* The report takes the right side: move the selected element's panel to the left. */
+.report-open #infopanel { right: auto; left: 12px; max-width: calc(40vw - 24px); }

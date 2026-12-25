@@ -10,7 +10,8 @@
          the simulation into #canvas. Mirrors war/circuitjs.html (host page). -->
     <div id="app">
       <div id="toolbar"></div>
-      <canvas id="canvas"></canvas>
+      <!-- The canvas shares this row with the analysis report while it is open. -->
+      <div id="main"><canvas id="canvas"></canvas></div>
       <!-- Floating panel (bottom-right) with the selected element's quantities. -->
       <div id="infopanel"></div>
       <div id="infobar"></div>

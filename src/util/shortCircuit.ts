@@ -71,7 +71,8 @@ export function shortCircuit(source: SimElement[], frequency: number, points: Po
   if (nodes.length === 2) return [simple("Between the two points", nodes[0], nodes[1], 1)];
 
   const [a, b, d] = nodes;
-  return [threePhase(engine, nodes, zf, c), simple("Phase A to B", a, b, 1), simple("Phase B to C", b, d, 1), simple("Phase C to A", d, a, 1),
+  const highest = Math.max(...elements.flatMap((el) => el.voltsPhasor.map((v) => v.abs())));
+  return [threePhase(engine, nodes, zf, c, 1e-9 * highest), simple("Phase A to B", a, b, 1), simple("Phase B to C", b, d, 1), simple("Phase C to A", d, a, 1),
     ...["A", "B", "C"].filter((_, i) => nodes[i] !== 0).map((name) => simple(`Phase ${name} to ground`, nodes["ABC".indexOf(name)], 0, 1))];
 }
 
@@ -84,8 +85,9 @@ function describe(name: string, voltage: Complex, impedance: Complex, total: Com
  * The three phases joined through Zf each, without using the ground, so an isolated
  * network works too. Two loops: Vac = Zf·(2Ia + Ib) + ..., Vbc = Zf·(Ia + 2Ib) + ...
  * Reports the phase with the largest current, against the centre of the three voltages.
+ * Voltages up to `noise` are rounding: V/I would be meaningless there.
  */
-function threePhase(engine: SimulationManager, [a, b, d]: number[], zf: Complex, c: number): Fault {
+function threePhase(engine: SimulationManager, [a, b, d]: number[], zf: Complex, c: number, noise: number): Fault {
   const name = "Three-phase";
   const { voltage: [vac, vbc], impedance: z } = engine.thevenin([[a, d], [b, d]]);
   const phase = [vac.scale(2).sub(vbc), vbc.scale(2).sub(vac), vac.add(vbc).neg()].map((v) => v.scale(c / 3));
@@ -101,7 +103,10 @@ function threePhase(engine: SimulationManager, [a, b, d]: number[], zf: Complex,
   const ib = vbc.mul(m[0][0]).sub(vac.mul(m[1][0])).div(det).scale(c);
   const currents = [ia, ib, ia.add(ib).neg()];
   const worst = currents.reduce((best, i, k) => (i.abs() > currents[best].abs() ? k : best), 0);
-  if (currents[worst].abs() === 0) return describe(name, phase[worst], Complex.ONE, Complex.ONE, 3); // no source: 0 V, 0 A
+  if (Math.max(...phase.map((v) => v.abs())) <= noise) { // mean of the three loops, two phases each
+    const mean = z[0][0].add(z[1][1]).scale(2).sub(z[0][1]).sub(z[1][0]).scale(1 / 6);
+    return describe(name, phase[worst], mean, mean.add(zf), 3);
+  }
   const total = phase[worst].div(currents[worst]);
   return describe(name, phase[worst], total.sub(zf), total, 3);
 }

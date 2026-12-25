@@ -4,15 +4,16 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Canvas Simulator Boilerplate</title>
-    <script type="module" crossorigin src="./assets/index-B9FfPsIP.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-14D-EKva.css">
+    <script type="module" crossorigin src="./assets/index-3QUXE0U9.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-DyCXszBA.css">
   </head>
   <body>
     <!-- App shell. The Simulator builds the toolbar into #toolbar and renders
          the simulation into #canvas. Mirrors war/circuitjs.html (host page). -->
     <div id="app">
       <div id="toolbar"></div>
-      <canvas id="canvas"></canvas>
+      <!-- The canvas shares this row with the analysis report while it is open. -->
+      <div id="main"><canvas id="canvas"></canvas></div>
       <!-- Floating panel (bottom-right) with the selected element's quantities. -->
       <div id="infopanel"></div>
       <div id="infobar"></div>
