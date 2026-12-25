@@ -38,6 +38,85 @@ always reflects the current code. **Node.js is the only prerequisite**
 scripts over that protocol — hence the tiny local server.) On macOS/Linux use
 `npm run dev` instead.
 
+## What changed in the calculation review
+
+The numerical review changed some results. Check these points before reusing older
+circuits:
+
+- **AC source values are RMS in both modes.** Phasor mode always read them as RMS;
+  transient mode used the same number as the peak. Transient now drives
+  `√2 · V · cos(ωt + φ)`, so **the transient waveforms of older saved circuits are
+  √2 times larger**. Phasor results did not change. If you had typed a peak value,
+  divide it by √2.
+- **Time step.** The toolbar has a **Δt (s)** field (default `5u`, saved with the
+  circuit). The step is shortened to 1/64 of the period of the fastest source, and
+  the status bar says so. A circuit with a time constant close to Δt still needs a
+  smaller Δt.
+- **Start and edits.** The first step after a reset or an edit is taken as two
+  backward-Euler half steps, which removes the numerical ringing of capacitors on
+  ideal sources and the error at the start of short transients.
+- **Wires and grounds show their real voltage and current**, by Kirchhoff's current
+  law. In a closed loop of ideal wires the split is undefined, and is shown as such.
+- **Source frequency.** Transient uses each source's own frequency, phasor the global
+  one. The status bar warns when they differ, and **Analysis > Set All Sources to
+  f (Hz)** makes them equal.
+- **Invalid values are refused with a message** (R = 0, C < 0, k > 1...), in the edit
+  dialog and on import, instead of being ignored or producing NaN.
+- **A stopped transient keeps its last readings**, also while you edit. They belong to
+  the last solved instant; run the simulation to update them.
+
+## Protecting your work and your connections
+
+- A **red circle** marks a terminal that lies on another element without being
+  connected to it (for example a wire that passes over a terminal). Connections
+  exist only where terminals share a grid point.
+- The circuit is saved as a draft in this browser on every change, and comes back when
+  you reopen the page. The draft is one per browser and address, so keep real projects
+  as files: **Export > Download** and **Import > Open File...**.
+- **Undo** (Ctrl/Cmd+Z) and **Redo** (Ctrl+Y or Ctrl/Cmd+Shift+Z) are also in the Edit
+  menu.
+- Fields accept a decimal comma (`4,7k`). A number with both separators is refused,
+  because it is ambiguous.
+
+## Short circuit and Thevenin
+
+**Analysis > Short Circuit / Thevenin** (phasor mode) asks for one point, two points or
+the three phases, picked by clicking terminals or wires. It shows, for each fault, the
+steady RMS current, the peak, the short-circuit power, the voltage before the fault, the
+Thevenin impedance and X/R. Three points give the three-phase, line-to-line and
+phase-to-ground faults. Fault impedance and voltage factor can be typed in.
+
+- Only the sources that are drawn feed the fault: **motor contribution is not included**,
+  and neither is the change of a generator's reactance with time.
+- The feeding network's own impedance must be drawn. At an ideal source the current is
+  unlimited.
+- The peak is `κ·√2·I`, with the κ of IEC 60909-0. The voltage factor is 1 by default;
+  enter the one your standard asks for.
+- Constant-power loads are ignored by default, or can count as constant impedances. R, L
+  and C always take part.
+- Phase-to-ground faults through a transformer follow the bank model described under
+  *Three-phase transformer*.
+
+## Report and voltage drop
+
+**Analysis > Report** (phasor mode) opens beside the circuit and follows every change:
+power balance, loads, buses, lines and transformers, and sources. The ids of the report
+(`R1`, `LOAD1`, `N3`...) are drawn on the canvas while it is open, and clicking a row
+selects its elements.
+
+- **Drop** is measured from the **voltage without load**, calculated by solving the
+  circuit without its loads, so it crosses transformers of any connection. Typing a
+  **nominal voltage** for a level replaces it. For the buses of a grounded network that is
+  the voltage to ground, not between phases.
+- The drop of a section is the difference between its two ends, so drops add up along the
+  way to a bus.
+- R, L and C can be part of a line or of a load. The report decides by the voltage they
+  take (more than half of the local voltage is a load). Change it with **Counts as**; the
+  choice is saved with the circuit. An R and an L in series count as one line or load.
+- **Highlight drops above (%)** is yours to fill in: no limit of a standard is built in.
+- **Transformer loading** appears for transformers specified by nameplate data.
+- **Download CSV** uses `;` and a decimal comma.
+
 ## Display, Load Inputs and Copy/Paste
 
 - **Display** controls automatic engineering prefixes and exactly **0 to 12
@@ -178,7 +257,7 @@ its influence exceeds the equivalence tolerance, conversion is rejected.
   - **I Probe** (1 click): a clamp that reads the current of the **specific
     terminal** it sits on — so clamping terminal B of a 3φ transformer reads B's
     line current, not A's. It binds to the nearest current-carrying terminal
-    (wires/ground carry no measurable branch current, so they're skipped).
+    (wires and ground are skipped: select them to read their current in the panel).
   All probes show the reading on canvas and in the info panel, in polar form in
   phasor mode.
   - **Ammeter** (series): unlike the clamp-on I Probe, this one wires **into**
@@ -206,7 +285,7 @@ its influence exceeds the equivalence tolerance, conversion is rejected.
   current control binds to anything whose current is expressible during the
   solve — voltage sources and the ammeter (their branch current is already an
   MNA unknown), R (Ohm's law), L/C (their trapezoidal companion — still exact),
-  and current sources; **wires can't be bound** (their current isn't computed).
+  and current sources; **wires can't be bound** (their current is not an unknown of the solve).
   The binding survives save/load and undo; deleting the target falls back to
   the wired pair. The bound coupling stays **inside the matrix** (simultaneous,
   no one-step lag), so results are identical to the wired equivalent.
@@ -241,12 +320,14 @@ its influence exceeds the equivalence tolerance, conversion is rejected.
   shows every quantity in **polar form** (`mag ∠ angle°`), including complex
   power `S = V·conj(I)`. Switching modes keeps the same circuit. All elements
   (including the transformer) work in both modes. Mode-specific behaviour:
-  - **Cosine convention:** the AC source is `v(t) = Vm·cos(ωt+φ)`, so its phasor
-    is `Vm∠φ` — matching textbooks (Sadiku). Enter magnitude/phase straight from
-    the book; transient and phasor agree.
+  - **Cosine convention, RMS values:** the AC source is `v(t) = √2·V·cos(ωt+φ)` and
+    its phasor is `V∠φ`, with V in RMS, so `S = V·conj(I)` is the true power.
+    Textbooks that write phasors with peak values (Sadiku) need the magnitude divided
+    by √2. Transient and phasor agree.
   - **Frequency field** (`f (Hz)`) is editable only in phasor mode; in transient
     it is disabled. All AC sources share this one global frequency, so an AC
-    source's own frequency field shows it read-only while in phasor mode.
+    source's own frequency field shows it read-only while in phasor mode. New AC
+    sources start with it.
   - **DC sources** can't be inserted in phasor mode (a DC source has no phasor);
     any existing one is treated as a short circuit (0 V) per superposition.
   - **Inductors/capacitors** can be edited by **impedance (Ω)** or physical value
@@ -260,7 +341,7 @@ its influence exceeds the equivalence tolerance, conversion is rejected.
   not collapse to `1`.
 - **Number display:** the Display menu controls prefixes and fixed decimal
   places in the info panel, on-canvas labels, and polar readouts.
-- **Keys:** Space = run/stop, Delete = remove selected, Ctrl/Cmd+Z = undo,
+- **Keys:** Space = run/stop, Delete = remove selected, Ctrl/Cmd+Z = undo, Ctrl+Y = redo,
   `+`/`−` = zoom, `0`/Home = reset view, Esc = Select tool. **Insertion shortcuts**
   (case-insensitive): **W** = Wire, **R** = Resistor, **L** = Inductor,
   **C** = Capacitor, **T** = Transformer, **G** = Ground, **V** = DC source,
@@ -339,15 +420,14 @@ Keep the managers/registry/render loop; replace `SimulationManager` (and its
 ## Scope / known simplifications
 
 This is a boilerplate, not a full circuit simulator. Known simplifications and
-good exercises to add: wire current is not computed (wires only merge nodes —
-node voltages are still correct), scopes/graphing, nonlinear elements (the engine
+good exercises to add: scopes/graphing, nonlinear elements (the engine
 has a guarded re-factor branch but no convergence subloop), and matrix
 simplification. See the reference project's `INTERNALS.md` for the deeper theory.
 
-For numerical robustness the engine adds a small **GMIN** conductance (1e-9 S)
-from every node to ground (as SPICE does), so a floating subcircuit — e.g. a
-transformer's galvanically-isolated secondary — stays solvable instead of
-producing a singular matrix. A loop of *ideal* voltage sources is still singular
+For numerical robustness the engine adds a small **GMIN** conductance from every
+node to ground (as SPICE does): 1e-12 S where the node has a galvanic path to ground,
+and 1e-9 S where it has none, so a floating subcircuit — e.g. a transformer's
+galvanically-isolated secondary — stays solvable instead of producing a singular matrix. A loop of *ideal* voltage sources is still singular
 (its indeterminacy is in the source rows, not to ground) and is reported as
 such — add a series resistance, as you would in SPICE.
 
@@ -356,6 +436,21 @@ The transformer follows SPICE's model (ngspice's coupled mutual inductors): the
 equation `V = jωL·I + jωM·I_other` (phasor) / trapezoidal companion (transient),
 `M = k·√(L1·L2)`. Because it never inverts `[L]`, it stays well-conditioned up to
 ideal coupling (`k = 1`).
+
+### Transformers by nameplate data
+
+The single- and three-phase transformers can be specified by **nameplate data**
+(**Specify By** in the edit dialog): rated power, rated voltages (line voltages in the
+three-phase unit), short-circuit impedance Z%, X/R, no-load current and rated frequency.
+Simulated open- and short-circuit tests give back the I0%, Z% and X/R that were typed.
+The panel then shows the loading in % of the rated current.
+
+This is the recommended way for real projects. The older **L and k** form has a leakage
+that depends on both numbers: the default three-phase unit (4 H, k = 0.999) drops from
+220 V to 210 V with only 10 Ω per phase.
+
+Core losses are not modelled: the no-load current is purely magnetizing. The transformer
+does not saturate, so there is no inrush current.
 
 ### Ideal transformer
 
@@ -389,7 +484,7 @@ Two deliberate deviations from Falstad, both *toward* SPICE:
 The whole numeric path was audited against CircuitJS1's Java source (LU solvers,
 MNA stamps, companion models, sign conventions) and validated end-to-end against
 closed-form solutions: DC divider (exact to GMIN), RC/RL step and RC discharge
-(&lt;0.03% at t=τ with the default 5 µs step), series-RC phasor vs the complex
+(&lt;0.05% at t=τ with the default 5 µs step and τ of 100 µs or more), series-RC phasor vs the complex
 divider (~1e-7), transient-vs-phasor AC agreement (~1e-6), a loaded single-phase
 transformer vs the coupled-inductor equations (~1e-10), the 3φ vector groups
 (ratios 1, √3, 1/√3 and shifts 0°/±30° exact), and ammeter ≡ clamp probe ≡
@@ -400,7 +495,7 @@ analytic current.
 `3φ Transformer` is a single **6-terminal** block (posts 0–2 = primary A/B/C on
 the left, 3–5 = secondary a/b/c on the right). The winding topology is **not**
 drawn — it is chosen in the edit dialog by a **vector-group** combobox (connection
-+ clock number: `Yy0, Dy11, Dy1, Yd11, Dd0`). Internally it is a *bank* of three
++ clock number: `Yy0, Dy11, Dy1, Yd11, Dd0, Yd1`). Internally it is a *bank* of three
 coupled single-phase units reusing the same branch-current model, so each phase is
 **exactly** the single-phase transformer above (verified: the block is numerically
 identical to three discrete single-phase transformers wired the same way). The
@@ -434,7 +529,8 @@ line-to-line). So a **`1:1` Y–Δ steps the line voltage by √3** (e.g. 220 V 
 → 127 V line out), exactly like a bank of three single-phase units — the √3 is a
 real connection effect, not hidden. `Y–Y` and `Δ–Δ` keep line = line.
 Limitations: it is a *bank* model (no zero-sequence
-magnetic coupling of a 3-limb core); leakage is tied to the coupling coefficient
+magnetic coupling of a 3-limb core), so phase-to-ground faults and strong unbalance on a
+Yy unit with a three-limb core differ from the real one; in the L and k form, leakage is tied to the coupling coefficient
 (`L_sc = L·(1−k²)`), so with small loads a low `k` noticeably loads the secondary —
 raise `k` toward 1 for a near-ideal 1:1. A **Δ–Δ at exactly `k = 1`** leaves the
 delta circulating current indeterminate (singular) — use a realistic `k < 1`.
