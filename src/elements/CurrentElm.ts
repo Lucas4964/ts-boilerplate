@@ -17,7 +17,7 @@ export class CurrentElm extends SimElement {
   static readonly WF_AC = 1;
 
   waveform = CurrentElm.WF_DC;
-  currentValue = 0.01; // amplitude (A)
+  currentValue = 0.01; // DC: amperes; AC: RMS amperes (see VoltageElm.voltage)
   frequency = 100;
   phaseShift = 0; // radians
 
@@ -42,11 +42,16 @@ export class CurrentElm extends SimElement {
     this.calcLeads(36);
   }
 
+  // Its current ignores its voltage, so it cannot hold a node's potential.
+  override galvanicPairs(): [number, number][] {
+    return [];
+  }
+
   getCurrentAt(time: number): number {
     if (this.waveform === CurrentElm.WF_AC) {
-      // Cosine reference: i(t) = Im·cos(ωt+φ) ⟺ phasor Im∠φ (Sadiku convention),
+      // Cosine reference: i(t) = √2·Irms·cos(ωt+φ) ⟺ RMS phasor Irms∠φ,
       // matching the AC voltage source so transient and phasor modes agree.
-      return Math.cos(2 * Math.PI * this.frequency * time + this.phaseShift) * this.currentValue;
+      return Math.cos(2 * Math.PI * this.frequency * time + this.phaseShift) * this.currentValue * Math.SQRT2;
     }
     return this.currentValue;
   }
@@ -62,9 +67,9 @@ export class CurrentElm extends SimElement {
 
   override doStep(sim: SimulationManager): void {
     if (this.waveform !== CurrentElm.WF_DC) {
-      // Evaluate at the END of the step (t+h) — the injected current must match
-      // the time point the solve produces (SPICE convention; see VoltageElm).
-      const i = this.getCurrentAt(sim.time + sim.timeStep);
+      // Evaluate at the END of the step — the injected current must match the
+      // time point the solve produces (SPICE convention; see VoltageElm).
+      const i = this.getCurrentAt(sim.solveTime);
       sim.stampCurrentSource(this.nodes[0], this.nodes[1], i);
       this.current = i;
     }
@@ -90,9 +95,9 @@ export class CurrentElm extends SimElement {
   }
 
   // The source's current is a KNOWN value (not solution-dependent): g = 0 and
-  // the whole control is the per-step constant, evaluated at t+h like doStep.
+  // the whole control is the per-step constant, evaluated at the end of the step like doStep.
   override currentSense(sim: SimulationManager): CurrentSense {
-    const i = this.waveform === CurrentElm.WF_DC ? this.currentValue : this.getCurrentAt(sim.time + sim.timeStep);
+    const i = this.waveform === CurrentElm.WF_DC ? this.currentValue : this.getCurrentAt(sim.solveTime);
     return { kind: "linear", p: this.nodes[0], n: this.nodes[1], g: 0, iConst: i };
   }
   override currentSensePhasor(): CurrentSensePhasor {
@@ -142,7 +147,7 @@ export class CurrentElm extends SimElement {
       return n === 0 ? new EditInfo("Current (A)", this.currentValue) : null;
     }
     const phasor = SimElement.analysisMode === "phasor";
-    if (n === 0) return new EditInfo(phasor ? "Magnitude (A)" : "Max Current (A)", this.currentValue);
+    if (n === 0) return new EditInfo("Current (A RMS)", this.currentValue);
     if (n === 1) {
       if (phasor) {
         // Locked to the global analysis frequency in phasor mode (read-only).
@@ -155,13 +160,17 @@ export class CurrentElm extends SimElement {
     if (n === 2) return new EditInfo("Phase (deg)", (this.phaseShift * 180) / Math.PI);
     return null;
   }
+  override validateEditValue(n: number, value: number): string | null {
+    return n === 1 ? SimElement.positiveProblem(value) : super.validateEditValue(n, value);
+  }
   override setEditValue(n: number, value: number): void {
+    if (this.validateEditValue(n, value)) return;
     if (this.waveform === CurrentElm.WF_DC) {
       if (n === 0) this.currentValue = value;
       return;
     }
     if (n === 0) this.currentValue = value;
-    else if (n === 1 && value > 0) this.frequency = value;
+    else if (n === 1) this.frequency = value;
     else if (n === 2) this.phaseShift = (value * Math.PI) / 180;
   }
 
@@ -186,6 +195,7 @@ export class CurrentElm extends SimElement {
       this.powerInfo(),
     ];
     if (this.waveform === CurrentElm.WF_AC) {
+      info.push("Irms = " + getUnitText(this.currentValue, "A") + "   Ipeak = " + getUnitText(this.currentValue * Math.SQRT2, "A"));
       info.push("f = " + getUnitText(this.frequency, "Hz"));
     }
     return info;
@@ -194,7 +204,8 @@ export class CurrentElm extends SimElement {
   override getInfoPhasor(): string[] {
     return [
       this.waveform === CurrentElm.WF_AC ? "AC Current Source" : "DC Current Source",
-      "I = " + formatPolar(this.getPhasor(), "A"),
+      this.waveform === CurrentElm.WF_AC ? "I = " + formatPolar(this.getPhasor(), "A") + " (RMS)"
+        : "I = 0 — a DC current source is open in phasor mode",
       this.voltageDiffInfoPhasor(),
       this.powerInfoPhasor(),
     ];

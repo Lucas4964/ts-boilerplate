@@ -2,12 +2,25 @@ import { SimElement } from "./SimElement";
 import { Graphics } from "../ui/Graphics";
 import { Point, distanceSq } from "../geom/Point";
 import { registerElement } from "./ElementRegistry";
+import { getUnitText, formatPolar } from "../util/format";
+import { conductorCurrents } from "../core/conductorCurrents";
 import type { SimulationManager } from "../core/SimulationManager";
 
 // Ground: a single-terminal element that pins its node to the 0 V reference.
 // It contributes nothing to the matrix — the engine sees isGround() and maps
 // its post to node 0 (the row/col excluded from the MNA system).
 export class GroundElm extends SimElement {
+  private circuit: SimElement[] = [];
+  override bindMeasurement(elmList: SimElement[]): void {
+    this.circuit = elmList;
+  }
+  /** Current this symbol carries into the ground (derived on demand). */
+  private currentText(phasor: boolean): string {
+    const i = conductorCurrents(this.circuit, phasor).get(this);
+    if (!i) return "I = undefined (grounds joined by ideal wires)";
+    return "I = " + (phasor ? formatPolar(i, "A") : getUnitText(i.re, "A"));
+  }
+
   override getType(): string {
     return "GroundElm";
   }
@@ -71,7 +84,10 @@ export class GroundElm extends SimElement {
   }
 
   override getInfo(): string[] {
-    return ["Ground", "0 V reference", this.currentInfo()];
+    return ["Ground", "0 V reference", this.currentText(false)];
+  }
+  override getInfoPhasor(): string[] {
+    return ["Ground", "0 V reference", this.currentText(true)];
   }
 }
 

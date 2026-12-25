@@ -2,13 +2,24 @@ import { SimElement } from "./SimElement";
 import { Graphics } from "../ui/Graphics";
 import { Point } from "../geom/Point";
 import { registerElement } from "./ElementRegistry";
-import { getUnitText } from "../util/format";
+import { getUnitText, formatPolar } from "../util/format";
+import { conductorCurrents } from "../core/conductorCurrents";
 
 // Ideal wire: zero resistance, so it stamps nothing. Instead the engine's
 // node-assignment pass (SimulationManager.analyzeCircuit) merges a wire's two
-// posts into the same node, letting you connect arbitrary points. Wire current
-// is not derived here (a known simplification — see README).
+// posts into the same node, letting you connect arbitrary points. Its current is
+// not an MNA unknown; the panel derives it on demand (see conductorCurrents).
 export class WireElm extends SimElement {
+  private circuit: SimElement[] = [];
+  override bindMeasurement(elmList: SimElement[]): void {
+    this.circuit = elmList;
+  }
+  private currentText(phasor: boolean): string {
+    const i = conductorCurrents(this.circuit, phasor).get(this);
+    if (!i) return "I = undefined (closed loop of ideal wires)";
+    return "I = " + (phasor ? formatPolar(i, "A") : getUnitText(i.re, "A"));
+  }
+
   override getType(): string {
     return "WireElm";
   }
@@ -39,7 +50,10 @@ export class WireElm extends SimElement {
   }
 
   override getInfo(): string[] {
-    return ["Wire", "V = " + getUnitText(this.volts[0], "V")];
+    return ["Wire", "V = " + getUnitText(this.volts[0], "V"), this.currentText(false)];
+  }
+  override getInfoPhasor(): string[] {
+    return ["Wire", "V = " + formatPolar(this.voltsPhasor[0], "V"), this.currentText(true)];
   }
 }
 

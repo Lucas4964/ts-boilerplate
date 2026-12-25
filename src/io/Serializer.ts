@@ -4,7 +4,8 @@ import { ControlledSourceElm } from "../elements/ControlledSourceElm";
 import { CurrentProbeElm } from "../elements/CurrentProbeElm";
 import type { AnalysisMode } from "../core/SimulationManager";
 
-export interface CircuitMetadata { mode: AnalysisMode; frequency: number }
+/** timeStep is the user's largest transient step; absent = the default. */
+export interface CircuitMetadata { mode: AnalysisMode; frequency: number; timeStep?: number }
 export interface CircuitDocument { elements: SimElement[]; metadata?: CircuitMetadata }
 const METADATA_PREFIX = "# circuit-metadata ";
 
@@ -14,7 +15,11 @@ export function validateMetadata(value: unknown): CircuitMetadata {
     || typeof data.frequency !== "number" || !Number.isFinite(data.frequency) || data.frequency <= 0) {
     throw new Error("Invalid circuit analysis metadata.");
   }
-  return { mode: data.mode, frequency: data.frequency };
+  if (data.timeStep === undefined) return { mode: data.mode, frequency: data.frequency };
+  if (typeof data.timeStep !== "number" || !Number.isFinite(data.timeStep) || data.timeStep <= 0) {
+    throw new Error("Invalid circuit time step.");
+  }
+  return { mode: data.mode, frequency: data.frequency, timeStep: data.timeStep };
 }
 
 // Plain-text circuit serialization. Each element is one line:
@@ -87,6 +92,8 @@ export const Serializer = {
         throw new Error(label + ": unknown element type.");
       }
       el.load(x, y, x2, y2, flags, attrs);
+      const problem = el.validateParameters();
+      if (problem) throw new Error(label + ": " + problem);
       out.push(el);
     }
     return out;

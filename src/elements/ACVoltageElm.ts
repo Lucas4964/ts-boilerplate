@@ -1,4 +1,5 @@
 import { VoltageElm } from "./VoltageElm";
+import { SimElement } from "./SimElement";
 import { registerElement } from "./ElementRegistry";
 
 // AC voltage source: a sinusoid. Same matrix structure as DC, but the value is
@@ -7,8 +8,9 @@ export class ACVoltageElm extends VoltageElm {
   constructor(x: number, y: number) {
     super(x, y);
     this.waveform = VoltageElm.WF_AC;
-    this.maxVoltage = 5;
-    this.frequency = 100;
+    this.voltage = 5;
+    // Born at the global frequency, so transient and phasor describe one circuit.
+    this.frequency = SimElement.analysisFrequency;
   }
 
   override getType(): string {

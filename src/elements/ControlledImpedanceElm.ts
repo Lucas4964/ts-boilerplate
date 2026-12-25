@@ -103,6 +103,11 @@ export class ControlledImpedanceElm extends SimElement {
     this.calcLeads(32);
   }
 
+  // Open in transient and while the Newton driver seeds it: not a path to ground.
+  override galvanicPairs(): [number, number][] {
+    return [];
+  }
+
   /** Reactive power absorbed, signed: + inductive (lagging), − capacitive. */
   reactivePower(): number {
     if (this.inputMode === "p-q") return this.reactivePowerValue;
@@ -262,8 +267,9 @@ export class ControlledImpedanceElm extends SimElement {
   }
   override applyDumpAttributes(a: number[]): void {
     this.inputMode = a[3] === 1 ? "p-q" : "p-pf";
-    if (Number.isFinite(a[0]) && !this.validateEditValue(1, a[0])) this.power = a[0];
-    if (Number.isFinite(a[1]) && a[1] > 0 && a[1] <= 1) this.powerFactor = a[1];
+    // Stored as given: import rejects invalid values instead of replacing them.
+    if (a.length > 0) this.power = a[0];
+    if (a.length > 1) this.powerFactor = a[1];
     if (a.length > 2) this.lagging = a[2] !== 0;
     this.reactivePowerValue = Number.isFinite(a[4]) ? a[4] : 0;
   }

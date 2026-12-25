@@ -154,6 +154,15 @@ export class ThreePhaseTransformerElm extends SimElement {
     if (conn === "D+") return { p: line(i), n: line(i + 1) };
     return { p: line(i), n: line(i + 2) }; // D-
   }
+  /** Every winding joins the two nodes it is wired between (a grounded Y reaches node 0). */
+  override galvanicPairs(): [number, number][] {
+    const pairs: [number, number][] = [];
+    for (const side of [0, 1]) for (let i = 0; i < 3; i++) {
+      const w = this.windingLocal(side, i);
+      pairs.push([this.cnode(w.p), this.cnode(w.n)]);
+    }
+    return pairs;
+  }
   /** Circuit node for a local index (-1 → ground node 0). */
   private cnode(local: number): number {
     return local < 0 ? 0 : this.nodes[local];
@@ -274,12 +283,12 @@ export class ThreePhaseTransformerElm extends SimElement {
     sim.stampMatrix(vn, vnOther, -rMut);
   }
 
-  override startIteration(): void {
+  override startIteration(euler: boolean): void {
     for (let i = 0; i < 3; i++) {
       const wp = this.windingLocal(0, i);
       const ws = this.windingLocal(1, i);
-      const v1p = this.lvolt(wp.p) - this.lvolt(wp.n);
-      const v2p = this.lvolt(ws.p) - this.lvolt(ws.n);
+      const v1p = euler ? 0 : this.lvolt(wp.p) - this.lvolt(wp.n);
+      const v2p = euler ? 0 : this.lvolt(ws.p) - this.lvolt(ws.n);
       const i1p = this.currents[2 * i];
       const i2p = this.currents[2 * i + 1];
       this.veq[2 * i] = -(this.reqP * i1p + this.reqM * i2p + v1p);
@@ -477,11 +486,16 @@ export class ThreePhaseTransformerElm extends SimElement {
         return null;
     }
   }
+  override validateEditValue(n: number, value: number): string | null {
+    if (this.editFields()[n] === "coupling" && value > 1) return "Coupling must be greater than 0 and at most 1.";
+    return SimElement.positiveProblem(value);
+  }
   override setEditValue(n: number, value: number): void {
+    if (this.validateEditValue(n, value)) return;
     const f = this.editFields()[n];
-    if (f === "ratio" && value > 0) this.ratio = value;
-    else if (f === "inductance" && value > 0) this.inductance = value;
-    else if (f === "coupling" && value > 0 && value <= 1) this.couplingCoef = value;
+    if (f === "ratio") this.ratio = value;
+    else if (f === "inductance") this.inductance = value;
+    else if (f === "coupling") this.couplingCoef = value;
   }
   override setEditChoice(n: number, choiceIndex: number): void {
     const f = this.editFields()[n];

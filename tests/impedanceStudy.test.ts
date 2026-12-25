@@ -39,7 +39,7 @@ function solve(elements: SimElement[], f = 60): SimulationManager {
 }
 function circuit(p = 1000, q = 750): SimElement[] {
   const source = make("ACVoltageElm", 0, 128, 0, 0) as VoltageElm;
-  source.maxVoltage = 100;
+  source.voltage = 100;
   const load = make("ControlledImpedanceElm", 128, 0, 128, 128) as ControlledImpedanceElm;
   load.inputMode = "p-q";
   load.power = p;
@@ -117,7 +117,7 @@ test("network conversion meets tolerance, survives shorting and keeps physical L
     assert.equal(Serializer.snapshot(generated), physical);
     assert.ok(Math.abs(generated[0].currentPhasor.abs() - 12.5) > 1);
     solve(generated, 60);
-    (generated[0] as VoltageElm).maxVoltage = 200;
+    (generated[0] as VoltageElm).voltage = 200;
     solve(generated, 60);
     near(generated[0].currentPhasor.abs(), 25, 1e-6);
   }
@@ -244,7 +244,7 @@ test("transformer terminal currents and pinned probes survive conversion, serial
     const transformer = make(type, 160, 0, 224, 128);
     const [p0, p1, p2, p3] = transformer.getPostCountPoints();
     const source = make("ACVoltageElm", p1.x, p1.y, p0.x, p0.y) as VoltageElm;
-    source.maxVoltage = 100;
+    source.voltage = 100;
     const load = make("ControlledImpedanceElm", p2.x, p2.y, p3.x, p3.y) as ControlledImpedanceElm;
     load.power = 100;
     load.powerFactor = 0.8;
@@ -296,7 +296,7 @@ test("three-phase transformer keeps all six terminal currents and probe associat
   for (let n = 0; n < 3; n++) {
     const a = transformer.getPost(n), b = transformer.getPost(n + 3);
     const source = make("ACVoltageElm", a.x - 128, a.y, a.x, a.y) as VoltageElm;
-    source.maxVoltage = 100;
+    source.voltage = 100;
     source.phaseShift = -n * 2 * Math.PI / 3;
     const load = make("ControlledImpedanceElm", b.x, b.y, b.x + 128, b.y) as ControlledImpedanceElm;
     load.power = 100 + n * 10;

@@ -6,7 +6,8 @@ import { CircuitTextDialog } from "./CircuitTextDialog";
 import { SeriesRLDialog } from "./SeriesRLDialog";
 import { createSeriesRL } from "../util/seriesRL";
 import type { SeriesRLSettings } from "../util/seriesRL";
-import type { CircuitDocument } from "../io/Serializer";
+import type { CircuitDocument, CircuitMetadata } from "../io/Serializer";
+import { SimulationManager } from "../core/SimulationManager";
 import { ControlledImpedanceElm } from "../elements/ControlledImpedanceElm";
 import { createImpedanceStudy } from "../util/impedanceStudy";
 import { reserveStudyTab, closeStudyTab, deliverStudy } from "../io/StudySession";
@@ -23,6 +24,10 @@ export class CommandManager {
 
   get canPaste(): boolean { return this.clipboard.hasContent; }
   get canCopy(): boolean { return this.sim.elmList.some((el) => el.selected); }
+  get canMatchFrequencies(): boolean {
+    return this.sim.elmList.some((el) => el.getOscillationFrequency() > 0
+      && el.getOscillationFrequency() !== this.sim.sim.analysisFrequency);
+  }
   get canCreateImpedanceStudy(): boolean {
     return this.sim.sim.analysisMode === "phasor" && this.sim.elmList.some((el) => el instanceof ControlledImpedanceElm)
       && !EditDialog.isOpen && !CircuitTextDialog.isOpen && !SeriesRLDialog.isOpen;
@@ -79,6 +84,12 @@ export class CommandManager {
         this.sim.setMouseMode("select");
       }
       this.sim.menus.updateForAnalysisMode(this.sim.sim.analysisMode);
+    } else if (cmd === "analysis:match-frequencies") {
+      this.pushUndo();
+      for (const el of this.sim.elmList) {
+        if (el.getOscillationFrequency() > 0) el.setEditValue(1, this.sim.sim.analysisFrequency);
+      }
+      this.sim.needAnalyze();
     } else if (cmd.startsWith("rotate:")) this.rotateSelection(cmd.slice(7));
     else if (cmd.startsWith("mode:")) this.sim.setMouseMode(cmd.slice(5));
   }
@@ -141,7 +152,10 @@ export class CommandManager {
 
   documentText(): string {
     const engine = this.sim.sim;
-    return Serializer.dumpDocument(this.sim.elmList, engine ? { mode: engine.analysisMode, frequency: engine.analysisFrequency } : undefined);
+    if (!engine) return Serializer.dumpDocument(this.sim.elmList);
+    const metadata: CircuitMetadata = { mode: engine.analysisMode, frequency: engine.analysisFrequency };
+    if (engine.maxTimeStep !== SimulationManager.DEFAULT_TIME_STEP) metadata.timeStep = engine.maxTimeStep;
+    return Serializer.dumpDocument(this.sim.elmList, metadata);
   }
 
   restoreDocument(document: CircuitDocument): void {
@@ -149,6 +163,7 @@ export class CommandManager {
     if (document.metadata) {
       this.sim.sim.setAnalysisMode(document.metadata.mode);
       this.sim.sim.setAnalysisFrequency(document.metadata.frequency);
+      this.sim.sim.setMaxTimeStep(document.metadata.timeStep ?? SimulationManager.DEFAULT_TIME_STEP);
       if ((document.metadata.mode === "phasor" && CommandManager.DC_ONLY_MODES.has(this.sim.mouseMode))
         || (document.metadata.mode === "transient" && this.sim.mouseMode === "ControlledImpedanceElm")) {
         this.sim.setMouseMode("select");

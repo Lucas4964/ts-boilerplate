@@ -33,8 +33,8 @@ export class InductorElm extends SimElement {
     this.ind.inductance = this.inductance;
     this.ind.stamp(sim, this.nodes[0], this.nodes[1]);
   }
-  override startIteration(): void {
-    this.ind.startIteration(this.volts[0] - this.volts[1]);
+  override startIteration(euler: boolean): void {
+    this.ind.startIteration(this.volts[0] - this.volts[1], euler);
   }
   override doStep(sim: SimulationManager): void {
     this.ind.doStep(sim);
@@ -139,8 +139,11 @@ export class InductorElm extends SimElement {
     ei.unitChoiceIndex = this.editUnitOhm ? 0 : 1;
     return ei;
   }
+  override validateEditValue(_n: number, value: number): string | null {
+    return SimElement.positiveProblem(value);
+  }
   override setEditValue(n: number, value: number): void {
-    if (n !== 0 || value <= 0) return;
+    if (n !== 0 || this.validateEditValue(n, value)) return;
     if (SimElement.analysisMode === "phasor" && this.editUnitOhm) {
       const w = 2 * Math.PI * SimElement.analysisFrequency;
       if (w > 0) this.inductance = value / w; // XL = ωL  ->  L = XL/ω

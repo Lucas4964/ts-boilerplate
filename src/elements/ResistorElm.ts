@@ -103,8 +103,11 @@ export class ResistorElm extends SimElement {
   override getEditInfo(n: number): EditInfo | null {
     return n === 0 ? new EditInfo("Resistance (ohms)", this.resistance) : null;
   }
+  override validateEditValue(_n: number, value: number): string | null {
+    return SimElement.positiveProblem(value);
+  }
   override setEditValue(n: number, value: number): void {
-    if (n === 0 && value > 0) this.resistance = value;
+    if (n === 0 && !this.validateEditValue(n, value)) this.resistance = value;
   }
 
   override getDumpAttributes(): number[] {

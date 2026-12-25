@@ -154,12 +154,25 @@ export class UIManager {
       const left =
         s.sim.analysisMode === "phasor"
           ? `phasor    f = ${getUnitText(s.sim.analysisFrequency, "Hz")}`
-          : `t = ${getUnitText(s.sim.time, "s")}    ${s.simRunning ? "running" : "paused"}`;
+          : `t = ${getUnitText(s.sim.time, "s")}    ${s.simRunning ? "running" : "paused"}` +
+            (s.sim.timeStep < s.sim.maxTimeStep ? `    Δt = ${getUnitText(s.sim.timeStep, "s")} (limited by source frequency)` : "");
       text =
-        `${left}    elements: ${s.elmList.length}    mode: ${s.mouseMode}    zoom: ${zoom}%`;
+        `${left}    elements: ${s.elmList.length}    mode: ${s.mouseMode}    zoom: ${zoom}%` + this.circuitNotices();
     }
     if (s.infobarEl.textContent !== text) s.infobarEl.textContent = text;
     this.updateInfoPanel();
+  }
+
+  /** Conditions that do not stop the analysis but change what its numbers mean. */
+  private circuitNotices(): string {
+    const s = this.sim;
+    let notices = "";
+    if (s.elmList.length > 0 && !s.sim.hasGround) notices += "    ⚠ no ground: voltages are relative to an arbitrary node";
+    const other = s.elmList.map((el) => el.getOscillationFrequency()).find((f) => f > 0 && f !== s.sim.analysisFrequency);
+    if (other !== undefined) {
+      notices += `    ⚠ a source is set to ${getUnitText(other, "Hz")} (transient) but phasor uses ${getUnitText(s.sim.analysisFrequency, "Hz")}`;
+    }
+    return notices;
   }
 
   private updateInfoPanelPosition(): void {

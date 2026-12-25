@@ -67,6 +67,11 @@ export class TransformerElm extends SimElement {
     if (n === 0) this.voltSource = vs; // base id; secondary is voltSource+1
   }
 
+  /** Each winding joins its own two terminals; primary and secondary are isolated. */
+  override galvanicPairs(): [number, number][] {
+    return [[this.nodes[0], this.nodes[1]], [this.nodes[2], this.nodes[3]]];
+  }
+
   /** Effective L1, L2, M from the editable (inductance, ratio, coupling). */
   private inductances(): { l1: number; l2: number; m: number } {
     const l1 = this.inductance;
@@ -193,10 +198,11 @@ export class TransformerElm extends SimElement {
     sim.stampMatrix(vn, vnOther, -rMut);
   }
 
-  override startIteration(): void {
-    // trapezoidal history: veq = −(req·i_prev + reqM·i_other_prev + v_prev)
-    const v1p = this.volts[0] - this.volts[1];
-    const v2p = this.volts[2] - this.volts[3];
+  override startIteration(euler: boolean): void {
+    // trapezoidal history: veq = −(req·i_prev + reqM·i_other_prev + v_prev);
+    // a backward-Euler restart step has no v_prev term
+    const v1p = euler ? 0 : this.volts[0] - this.volts[1];
+    const v2p = euler ? 0 : this.volts[2] - this.volts[3];
     const i1p = this.currents[0];
     const i2p = this.currents[1];
     this.veq1 = -(this.req1 * i1p + this.reqM * i2p + v1p);
@@ -380,12 +386,17 @@ export class TransformerElm extends SimElement {
     if (n === 2) return EditInfo.precise("Coupling Coefficient", this.couplingCoef);
     return null;
   }
-  override setEditValue(n: number, value: number): void {
+  override validateEditValue(n: number, value: number): string | null {
     // Coupling up to 1 is allowed — the branch-current form handles ideal
     // coupling (no det = L1L2−M² in a denominator).
-    if (n === 0 && value > 0) this.inductance = value;
-    else if (n === 1 && value > 0) this.ratio = value;
-    else if (n === 2 && value > 0 && value <= 1) this.couplingCoef = value;
+    if (n === 2 && value > 1) return "Coupling must be greater than 0 and at most 1.";
+    return SimElement.positiveProblem(value);
+  }
+  override setEditValue(n: number, value: number): void {
+    if (this.validateEditValue(n, value)) return;
+    if (n === 0) this.inductance = value;
+    else if (n === 1) this.ratio = value;
+    else if (n === 2) this.couplingCoef = value;
   }
 
   override getDumpAttributes(): number[] {

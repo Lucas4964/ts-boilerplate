@@ -31,7 +31,15 @@ export class SimulationManager {
   private circuitNonLinear = false;
 
   time = 0;
-  timeStep = 5e-6; // seconds per simulation step
+  /** Largest step the user allows (toolbar Δt). */
+  maxTimeStep = SimulationManager.DEFAULT_TIME_STEP;
+  /** Step actually used: maxTimeStep, shortened when a source oscillates too fast
+   *  for it (see analyzeCircuit). Companion models must stamp with this one. */
+  timeStep = SimulationManager.DEFAULT_TIME_STEP;
+  /** Instant the solve in progress will produce — time-varying sources must be
+   *  evaluated here. Not always time + timeStep: a restart uses half steps. */
+  solveTime = 0;
+  private restart = true; // next step must not trust the previous dv/dt, di/dt
   stepsPerFrame = 80; // simulation steps advanced per animation frame
   needsStamp = true;
   stopMessage: string | null = null;
@@ -40,7 +48,15 @@ export class SimulationManager {
   // subcircuits (e.g. a transformer's isolated secondary) from making the matrix
   // singular, with a negligible leakage (~nA). It does NOT rescue a loop of
   // ideal voltage sources — that singularity is in the source rows, not to ground.
-  static readonly GMIN = 1e-9;
+  static readonly GMIN = 1e-12;
+  // Nodes with no galvanic path to ground depend on GMIN for their potential, so
+  // they keep a value that survives round-off next to large conductances.
+  static readonly GMIN_FLOATING = 1e-9;
+  private gmin: number[] = []; // per node row
+
+  static readonly DEFAULT_TIME_STEP = 5e-6;
+  /** Minimum samples per period of the fastest source. */
+  static readonly SAMPLES_PER_PERIOD = 64;
 
   // --- phasor (AC steady-state) analysis ------------------------------------
   analysisMode: AnalysisMode = "transient";
@@ -62,6 +78,10 @@ export class SimulationManager {
   analyzeCircuit(elmList: SimElement[]): void {
     this.elmList = elmList;
     this.stopMessage = null;
+    const fMax = elmList.reduce((f, ce) => Math.max(f, ce.getOscillationFrequency()), 0);
+    this.timeStep = fMax > 0
+      ? Math.min(this.maxTimeStep, 1 / (SimulationManager.SAMPLES_PER_PERIOD * fMax)) : this.maxTimeStep;
+    this.hasGround = elmList.some((ce) => ce.isGround());
     if (elmList.length === 0) {
       this.nodeCount = 0;
       this.voltageSourceCount = 0;
@@ -127,11 +147,12 @@ export class SimulationManager {
     if (groundKey !== null) {
       rootToNode.set(find(groundKey), 0);
     } else {
-      // No ground: pin the first post's group as the 0 V reference.
-      const p = elmList[0].getPost(0);
+      // No ground: pin the first real component's post as the 0 V reference. A
+      // probe must not be picked — its point may touch no circuit node at all.
+      const first = elmList.find((ce) => ce.getPostCount() > 0 && ce.currentMeasurable()) ?? elmList[0];
+      const p = first.getPost(0);
       ensure(keyOf(p.x, p.y));
       rootToNode.set(find(keyOf(p.x, p.y)), 0);
-      console.warn("No ground element: using the first node as the 0 V reference.");
     }
 
     let nextNode = 1;
@@ -168,12 +189,29 @@ export class SimulationManager {
     // 3. Size the system: drop the ground row/col, add one row per source.
     this.matrixSize = this.nodeCount - 1 + this.voltageSourceCount;
     this.circuitNonLinear = elmList.some((ce) => ce.nonLinear());
+    this.assignGmin();
     this.needsStamp = true;
     this.phasorDirty = true;
 
     // 4. Let measurement elements (re)bind to what they measure now that posts
     //    and node assignments are settled (e.g. a current probe to a terminal).
     for (const ce of elmList) ce.bindMeasurement(elmList);
+  }
+
+  /** False when no ground symbol exists (an arbitrary node is then the 0 V reference). */
+  hasGround = true;
+
+  /** Choose each node's GMIN by whether it has a galvanic path to ground. */
+  private assignGmin(): void {
+    const parent = Array.from({ length: this.nodeCount }, (_, i) => i);
+    const find = (n: number): number => {
+      while (parent[n] !== n) n = parent[n] = parent[parent[n]];
+      return n;
+    };
+    for (const ce of this.elmList) for (const [a, b] of ce.galvanicPairs()) parent[find(a)] = find(b);
+    const ground = find(0);
+    this.gmin = Array.from({ length: this.nodeCount - 1 }, (_, i) =>
+      find(i + 1) === ground ? SimulationManager.GMIN : SimulationManager.GMIN_FLOATING);
   }
 
   // --- stamping -------------------------------------------------------------
@@ -185,7 +223,7 @@ export class SimulationManager {
     for (const ce of this.elmList) ce.stamp(this);
     // GMIN: a tiny conductance from each node row to ground (node rows are the
     // first nodeCount-1 indices; voltage-source rows are excluded).
-    for (let i = 0; i < this.nodeCount - 1; i++) this.matrix[i][i] += SimulationManager.GMIN;
+    for (let i = 0; i < this.nodeCount - 1; i++) this.matrix[i][i] += this.gmin[i];
 
     this.origRightSide = this.rightSide.slice();
     this.origMatrix = this.matrix.map((row) => row.slice());
@@ -198,6 +236,7 @@ export class SimulationManager {
       }
     }
     this.needsStamp = false;
+    this.restart = true; // a new topology or value is a discontinuity
   }
 
   // --- stamp primitives (mirror CircuitJS) ----------------------------------
@@ -306,31 +345,55 @@ export class SimulationManager {
     }
 
     for (let step = 0; step < this.stepsPerFrame; step++) {
-      for (const ce of this.elmList) ce.startIteration();
-
-      // right side = constant part + time-varying contributions
-      for (let i = 0; i < n; i++) this.rightSide[i] = this.origRightSide[i];
-
-      if (this.circuitNonLinear) {
-        // Linear-only starter set; this branch keeps the engine honest for
-        // future nonlinear elements (a real port adds a convergence subloop).
-        this.matrix = this.origMatrix.map((row) => row.slice());
-        for (const ce of this.elmList) ce.doStep(this);
-        this.ipvt = new Array(n).fill(0);
-        if (!luFactor(this.matrix, n, this.ipvt)) {
-          this.stop("Singular matrix during step.");
-          return;
-        }
-        luSolve(this.matrix, n, this.ipvt, this.rightSide);
-      } else {
-        for (const ce of this.elmList) ce.doStep(this);
-        luSolve(this.matrix, n, this.ipvt, this.rightSide);
-      }
-
-      this.applySolution();
-      this.time += this.timeStep;
+      const h = this.timeStep;
+      if (this.restart) {
+        // The trapezoidal rule needs the previous dv/dt (capacitor current) and
+        // di/dt (inductor voltage). After a reset or an edit those are unknown, and
+        // a wrong value never dies out across an ideal source: it rings forever.
+        // So restart with two backward-Euler half steps (EMTP's critical damping
+        // adjustment). Their companion conductance C/(h/2) equals the trapezoidal
+        // 2C/h, so the factored matrix is reused; only the history term differs.
+        if (!this.solveStep(this.time + h / 2, true) || !this.solveStep(this.time + h, true)) return;
+        this.restart = false;
+      } else if (!this.solveStep(this.time + h, false)) return;
+      this.time += h;
     }
   }
+
+  /** Solve one step ending at `t`. Returns false (and stops) if it has no finite solution. */
+  private solveStep(t: number, euler: boolean): boolean {
+    const n = this.matrixSize;
+    this.solveTime = t;
+    for (const ce of this.elmList) ce.startIteration(euler);
+
+    // right side = constant part + time-varying contributions
+    for (let i = 0; i < n; i++) this.rightSide[i] = this.origRightSide[i];
+
+    if (this.circuitNonLinear) {
+      // Linear-only starter set; this branch keeps the engine honest for
+      // future nonlinear elements (a real port adds a convergence subloop).
+      this.matrix = this.origMatrix.map((row) => row.slice());
+      for (const ce of this.elmList) ce.doStep(this);
+      this.ipvt = new Array(n).fill(0);
+      if (!luFactor(this.matrix, n, this.ipvt)) {
+        this.stop("Singular matrix during step.");
+        return false;
+      }
+      luSolve(this.matrix, n, this.ipvt, this.rightSide);
+    } else {
+      for (const ce of this.elmList) ce.doStep(this);
+      luSolve(this.matrix, n, this.ipvt, this.rightSide);
+    }
+
+    if (!this.rightSide.every(Number.isFinite)) {
+      this.stop(SimulationManager.NOT_FINITE);
+      return false;
+    }
+    this.applySolution();
+    return true;
+  }
+
+  private static readonly NOT_FINITE = "The circuit has no finite solution — check for zero or extreme component values.";
 
   // --- phasor solve ---------------------------------------------------------
 
@@ -354,6 +417,7 @@ export class SimulationManager {
       const pc = ce.powerControl();
       if (pc) loads.push(pc);
     }
+    this.powerFlowConverged = true;
     if (loads.length === 0) {
       this.stampAndSolvePhasor(n);
       return;
@@ -368,8 +432,9 @@ export class SimulationManager {
     for (const ce of this.elmList) ce.stampPhasor(this, this.omega);
     // GMIN to ground on each node row (see stampCircuit) — keeps floating
     // subcircuits (e.g. a transformer secondary) solvable in phasor mode too.
-    const gmin = new Complex(SimulationManager.GMIN, 0);
-    for (let i = 0; i < this.nodeCount - 1; i++) this.matrixC[i][i] = this.matrixC[i][i].add(gmin);
+    for (let i = 0; i < this.nodeCount - 1; i++) {
+      this.matrixC[i][i] = this.matrixC[i][i].add(new Complex(this.gmin[i], 0));
+    }
 
     const ipvt = new Array(n).fill(0);
     if (!luFactorComplex(this.matrixC, n, ipvt)) {
@@ -377,6 +442,10 @@ export class SimulationManager {
       return false;
     }
     luSolveComplex(this.matrixC, n, ipvt, this.rightSideC);
+    if (!this.rightSideC.every((x) => Number.isFinite(x.re) && Number.isFinite(x.im))) {
+      this.stop(SimulationManager.NOT_FINITE);
+      return false;
+    }
     this.applyPhasorSolution();
     return true;
   }
@@ -517,6 +586,11 @@ export class SimulationManager {
     this.analysisMode = m;
     this.phasorDirty = true;
     this.stopMessage = null;
+  }
+
+  /** Set the largest allowed step; takes effect on the next analyze. */
+  setMaxTimeStep(h: number): void {
+    if (Number.isFinite(h) && h > 0) this.maxTimeStep = h;
   }
 
   setAnalysisFrequency(f: number): void {

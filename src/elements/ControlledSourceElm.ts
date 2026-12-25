@@ -386,8 +386,9 @@ export abstract class ControlledSourceElm extends SimElement {
     return null;
   }
   override setEditValue(n: number, value: number): void {
+    if (this.validateEditValue(n, value)) return;
     if (n === 0) {
-      if (Number.isFinite(value) && value !== 0) this.gain = value;
+      this.gain = value; // 0 is valid: a purely reactive CCVS has r = 0
       return;
     }
     const k = n - 1;
@@ -408,6 +409,24 @@ export abstract class ControlledSourceElm extends SimElement {
       this.setPoints();
       this.pickRequested = true; // EditDialog closes and starts the canvas pick
     }
+  }
+  /** Cancelling must also bring back the picked control element. */
+  override captureEditState(): () => void {
+    const { flags, controlTarget } = this;
+    const attributes = this.getDumpAttributes();
+    return () => {
+      this.applyDumpAttributes(attributes);
+      this.flags = flags;
+      this.controlTarget = controlTarget;
+      this.setPoints();
+    };
+  }
+  /** Only a voltage output (and the wired 0 V sense pair) ties its nodes together. */
+  override galvanicPairs(): [number, number][] {
+    const pairs: [number, number][] = [];
+    if (!this.currentOutput()) pairs.push([this.outNodes().p, this.outNodes().n]);
+    if (this.currentControl() && !this.isRemote()) pairs.push([this.nodes[0], this.nodes[1]]);
+    return pairs;
   }
   /** One-shot flag read by EditDialog after a choice change: true = the user
    *  asked to pick a control element on the canvas. */
@@ -802,6 +821,11 @@ export class CCVSElm extends ControlledSourceElm {
     if (this.reactance === 0) return this.gainPrefix() + formatNumber(this.gain);
     const sign = this.reactance >= 0 ? "+j" : "-j";
     return "Z=" + formatNumber(this.gain) + sign + formatNumber(Math.abs(this.reactance));
+  }
+  override getInfo(): string[] {
+    const info = super.getInfo();
+    if (this.reactance !== 0) info.push("⚠ x = " + getUnitText(this.reactance, "Ω") + " is ignored in transient mode");
+    return info;
   }
   override getDumpAttributes(): number[] {
     return [...super.getDumpAttributes(), this.reactance];

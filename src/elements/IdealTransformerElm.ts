@@ -77,7 +77,7 @@ export class IdealTransformerElm extends TransformerElm {
   }
 
   // No companion model: nothing to refresh per step.
-  override startIteration(): void {}
+  override startIteration(_euler: boolean): void {}
   override doStep(_sim: SimulationManager): void {}
 
   // The engine delivers j = I1; the secondary current is derived (I2 = −n·I1),
@@ -99,11 +99,15 @@ export class IdealTransformerElm extends TransformerElm {
     if (n === 1) return EditInfo.precise("Internal Series Resistance (Ω)", this.rser);
     return null;
   }
-  override setEditValue(n: number, value: number): void {
-    if (n === 0 && value > 0) this.ratio = value;
+  override validateEditValue(_n: number, value: number): string | null {
     // rser must stay strictly positive: it is the term that regularizes the
     // singular constraint loops, so 0 would reintroduce the singular matrix.
-    if (n === 1 && value > 0) this.rser = value;
+    return SimElement.positiveProblem(value);
+  }
+  override setEditValue(n: number, value: number): void {
+    if (this.validateEditValue(n, value)) return;
+    if (n === 0) this.ratio = value;
+    else if (n === 1) this.rser = value;
   }
 
   override getDumpAttributes(): number[] {
@@ -112,7 +116,7 @@ export class IdealTransformerElm extends TransformerElm {
   override applyDumpAttributes(a: number[]): void {
     if (a.length > 0) this.ratio = a[0];
     if (a.length > 1) this.orientation = ((Math.round(a[1]) % 4) + 4) % 4;
-    if (a.length > 2 && a[2] > 0) this.rser = a[2];
+    if (a.length > 2) this.rser = a[2];
   }
 
   // No physical iron core: the ideal symbol is just the two coils.

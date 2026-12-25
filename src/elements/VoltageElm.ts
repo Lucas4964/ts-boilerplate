@@ -15,7 +15,9 @@ export class VoltageElm extends SimElement {
   static readonly WF_AC = 1;
 
   waveform = VoltageElm.WF_DC;
-  maxVoltage = 5;
+  /** DC: volts. AC: RMS volts — the phasor magnitude, so that S = V·conj(I) is the
+   *  true power with no ½ factor. The time-domain amplitude is √2 larger. */
+  voltage = 5;
   frequency = 100;
   phaseShift = 0; // radians
   bias = 0;
@@ -47,12 +49,11 @@ export class VoltageElm extends SimElement {
 
   getVoltage(time: number): number {
     if (this.waveform === VoltageElm.WF_AC) {
-      // Cosine reference: v(t) = Vm·cos(ωt+φ) ⟺ phasor Vm∠φ. This matches the
-      // textbook (Sadiku) phasor convention, so the time-domain and phasor modes
-      // agree and the user enters magnitude/phase straight from the book.
-      return Math.cos(2 * Math.PI * this.frequency * time + this.phaseShift) * this.maxVoltage + this.bias;
+      // Cosine reference: v(t) = √2·Vrms·cos(ωt+φ) ⟺ RMS phasor Vrms∠φ, so the
+      // time-domain and phasor modes describe the same source.
+      return Math.cos(2 * Math.PI * this.frequency * time + this.phaseShift) * this.voltage * Math.SQRT2 + this.bias;
     }
-    return this.maxVoltage;
+    return this.voltage;
   }
 
   override stamp(sim: SimulationManager): void {
@@ -66,16 +67,16 @@ export class VoltageElm extends SimElement {
 
   override doStep(sim: SimulationManager): void {
     if (this.waveform !== VoltageElm.WF_DC) {
-      // Evaluate at the END of the step (t+h): the solve produces the state at
-      // t+h, so the source constraint must hold there (SPICE convention).
+      // Evaluate at the END of the step: the solve produces the state there, so
+      // the source constraint must hold there (SPICE convention).
       // Falstad evaluates at t, which just time-shifts everything by one step.
-      sim.updateVoltageSource(this.nodes[0], this.nodes[1], this.voltSource, this.getVoltage(sim.time + sim.timeStep));
+      sim.updateVoltageSource(this.nodes[0], this.nodes[1], this.voltSource, this.getVoltage(sim.solveTime));
     }
   }
 
-  /** The source phasor: magnitude (maxVoltage) ∠ phase (phaseShift). */
+  /** The source phasor: RMS magnitude (voltage) ∠ phase (phaseShift). */
   getPhasor(): Complex {
-    return Complex.fromPolar(this.maxVoltage, this.phaseShift);
+    return Complex.fromPolar(this.voltage, this.phaseShift);
   }
 
   /** Operating-point impedance of the network fed by this source, not Thevenin impedance. */
@@ -152,10 +153,10 @@ export class VoltageElm extends SimElement {
 
   override getEditInfo(n: number): EditInfo | null {
     if (this.waveform === VoltageElm.WF_DC) {
-      return n === 0 ? new EditInfo("Voltage (V)", this.maxVoltage) : null;
+      return n === 0 ? new EditInfo("Voltage (V)", this.voltage) : null;
     }
     const phasor = SimElement.analysisMode === "phasor";
-    if (n === 0) return new EditInfo(phasor ? "Magnitude (V)" : "Max Voltage (V)", this.maxVoltage);
+    if (n === 0) return new EditInfo("Voltage (V RMS)", this.voltage);
     if (n === 1) {
       if (phasor) {
         // Locked to the global analysis frequency in phasor mode (all AC sources
@@ -169,21 +170,25 @@ export class VoltageElm extends SimElement {
     if (n === 2) return new EditInfo("Phase (deg)", (this.phaseShift * 180) / Math.PI);
     return null;
   }
+  override validateEditValue(n: number, value: number): string | null {
+    return n === 1 ? SimElement.positiveProblem(value) : super.validateEditValue(n, value);
+  }
   override setEditValue(n: number, value: number): void {
+    if (this.validateEditValue(n, value)) return;
     if (this.waveform === VoltageElm.WF_DC) {
-      if (n === 0) this.maxVoltage = value;
+      if (n === 0) this.voltage = value;
       return;
     }
-    if (n === 0) this.maxVoltage = value;
-    else if (n === 1 && value > 0) this.frequency = value;
+    if (n === 0) this.voltage = value;
+    else if (n === 1) this.frequency = value;
     else if (n === 2) this.phaseShift = (value * Math.PI) / 180;
   }
 
   override getDumpAttributes(): number[] {
-    return [this.maxVoltage, this.frequency, this.phaseShift, this.bias];
+    return [this.voltage, this.frequency, this.phaseShift, this.bias];
   }
   override applyDumpAttributes(a: number[]): void {
-    if (a.length > 0) this.maxVoltage = a[0];
+    if (a.length > 0) this.voltage = a[0];
     if (a.length > 1) this.frequency = a[1];
     if (a.length > 2) this.phaseShift = a[2];
     if (a.length > 3) this.bias = a[3];
@@ -201,6 +206,7 @@ export class VoltageElm extends SimElement {
       this.powerInfo(),
     ];
     if (this.waveform === VoltageElm.WF_AC) {
+      info.push("Vrms = " + getUnitText(this.voltage, "V") + "   Vpeak = " + getUnitText(this.voltage * Math.SQRT2, "V"));
       info.push("f = " + getUnitText(this.frequency, "Hz"));
     }
     return info;
@@ -209,7 +215,8 @@ export class VoltageElm extends SimElement {
   override getInfoPhasor(): string[] {
     return [
       this.waveform === VoltageElm.WF_AC ? "AC Source" : "DC Source",
-      "V = " + formatPolar(this.getPhasor(), "V"),
+      this.waveform === VoltageElm.WF_AC ? "V = " + formatPolar(this.getPhasor(), "V") + " (RMS)"
+        : "V = 0 — a DC source is a short circuit in phasor mode",
       this.currentInfoPhasor(),
       this.powerInfoPhasor(),
     ];

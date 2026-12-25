@@ -1,4 +1,5 @@
 import { CurrentElm } from "./CurrentElm";
+import { SimElement } from "./SimElement";
 import { registerElement } from "./ElementRegistry";
 
 // AC current source: a sinusoid. Same (empty) matrix structure as DC, but the
@@ -8,7 +9,8 @@ export class ACCurrentElm extends CurrentElm {
     super(x, y);
     this.waveform = CurrentElm.WF_AC;
     this.currentValue = 1;
-    this.frequency = 100;
+    // Born at the global frequency, so transient and phasor describe one circuit.
+    this.frequency = SimElement.analysisFrequency;
   }
 
   override getType(): string {

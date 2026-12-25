@@ -33,7 +33,7 @@ function near(actual: number, expected: number, tolerance = 1e-8): void {
 }
 function solve(load: ControlledImpedanceElm): SimulationManager {
   const source = make("ACVoltageElm", 0, 0, 96, 0) as VoltageElm;
-  source.maxVoltage = 100;
+  source.voltage = 100;
   load.setPosition(96, 0, 0, 0);
   const engine = new SimulationManager();
   engine.analysisMode = "phasor";
@@ -203,7 +203,7 @@ test("mode conversions, cancellation and legacy/new serialization preserve load 
 test("P/Q Newton solve matches the high-voltage analytic branch behind a series resistor", () => {
   for (const [p, q] of [[1000, 0], [1000, 750], [1000, -750], [0, 750], [0, -750]]) {
     const source = make("ACVoltageElm", 0, 0, 96, 0) as VoltageElm;
-    source.maxVoltage = 100;
+    source.voltage = 100;
     const resistor = make("ResistorElm", 96, 0, 192, 0) as ResistorElm;
     resistor.resistance = 1;
     const load = make("ControlledImpedanceElm", 192, 0, 0, 0) as ControlledImpedanceElm;
@@ -385,7 +385,7 @@ test("series R-L uses ordinary independent components, shared posts and existing
   const dumped = Serializer.dump([r, l]);
   assert.equal(Serializer.dump(Serializer.load(dumped)), dumped);
   const source = make("ACVoltageElm", 256, 0, 0, 0) as VoltageElm;
-  source.maxVoltage = 100;
+  source.voltage = 100;
   const engine = new SimulationManager();
   engine.analysisMode = "phasor";
   engine.analysisFrequency = 60;
@@ -480,7 +480,7 @@ test("catalog reactance converts using its own frequency, independent of simulat
   near(at50.inductance, at60.inductance * 60 / 50);
   const [r, l] = createSeriesRL(params, v => Math.round(v / 16) * 16);
   const source = make("ACVoltageElm", 256, 0, 0, 0) as VoltageElm;
-  source.maxVoltage = 100;
+  source.voltage = 100;
   const elements = [source, r, l, make("GroundElm", 256, 0, 256, 32)];
   const original = Serializer.dump(elements);
   const engine = new SimulationManager();
@@ -500,7 +500,7 @@ test("catalog reactance converts using its own frequency, independent of simulat
 test("source input impedance matches resistive, inductive and capacitive networks", () => {
   for (const type of ["WireElm", "InductorElm", "CapacitorElm"]) {
     const source = make("ACVoltageElm", 256, 0, 0, 0) as VoltageElm;
-    source.maxVoltage = 100;
+    source.voltage = 100;
     source.phaseShift = 0.73;
     const resistor = make("ResistorElm", 0, 0, 128, 0) as ResistorElm;
     resistor.resistance = 10;
@@ -528,7 +528,7 @@ test("source input impedance tracks PQ operating voltage without mutating result
     const engine = new SimulationManager();
     engine.analysisMode = "phasor";
     for (const voltage of [100, 200]) {
-      source.maxVoltage = voltage;
+      source.voltage = voltage;
       engine.analyzeCircuit(elements);
       engine.solvePhasor();
       assert.ok(load.hasValidPhasorOperatingPoint);

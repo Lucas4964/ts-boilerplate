@@ -56,8 +56,8 @@ export class CapacitorElm extends SimElement {
     sim.stampResistor(this.nodes[0], this.nodes[1], this.compResistance);
   }
 
-  override startIteration(): void {
-    this.curSourceValue = -this.voltdiff / this.compResistance - this.current;
+  override startIteration(euler: boolean): void {
+    this.curSourceValue = -this.voltdiff / this.compResistance - (euler ? 0 : this.current);
   }
 
   override doStep(sim: SimulationManager): void {
@@ -155,13 +155,17 @@ export class CapacitorElm extends SimElement {
     ei.unitChoiceIndex = this.editUnitOhm ? 0 : 1;
     return ei;
   }
+  override validateEditValue(n: number, value: number): string | null {
+    // initial voltage may be zero or negative
+    return n === 0 ? SimElement.positiveProblem(value) : super.validateEditValue(n, value);
+  }
   override setEditValue(n: number, value: number): void {
+    if (this.validateEditValue(n, value)) return;
     if (n === 1) {
-      // initial voltage may be zero or negative; takes effect on Reset
-      if (Number.isFinite(value)) this.initialVoltage = value;
+      this.initialVoltage = value; // takes effect on Reset
       return;
     }
-    if (n !== 0 || value <= 0) return;
+    if (n !== 0) return;
     if (SimElement.analysisMode === "phasor" && this.editUnitOhm) {
       const w = 2 * Math.PI * SimElement.analysisFrequency;
       if (w > 0) this.capacitance = 1 / (w * value); // XC = 1/(ωC)  ->  C = 1/(ωXC)

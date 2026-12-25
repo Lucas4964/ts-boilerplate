@@ -151,8 +151,10 @@ export abstract class SimElement {
 
   /** Stamp the constant part of the MNA system (called once per analyze). */
   stamp(_sim: SimulationManager): void {}
-  /** Update companion-model sources from the previous step (per timestep). */
-  startIteration(): void {}
+  /** Update companion-model sources from the previous step (per timestep). With
+   *  `euler` the step is a backward-Euler half step (see SimulationManager
+   *  .runCircuit): use only the state (v of a C, i of an L), not its derivative. */
+  startIteration(_euler: boolean): void {}
   /** Stamp time-varying contributions (per timestep, before each solve). */
   doStep(_sim: SimulationManager): void {}
 
@@ -168,10 +170,19 @@ export abstract class SimElement {
 
   // ---- node / voltage plumbing ---------------------------------------------
 
+  /** Pairs of circuit nodes this element joins galvanically, so the engine can
+   *  tell isolated islands from grounded ones. A branch whose current does not
+   *  depend on its voltage (current source, open, probe) joins nothing. */
+  galvanicPairs(): [number, number][] {
+    return this.getPostCount() === 2 && this.currentMeasurable() ? [[this.nodes[0], this.nodes[1]]] : [];
+  }
+
   allocNodes(): void {
     const n = this.getNodeCount() + this.getVoltageSourceCount();
     this.nodes = new Array(n).fill(-1);
-    this.volts = new Array(n).fill(0);
+    // Keep the solved voltages across a re-analysis (as Falstad does): while the
+    // simulation is paused nothing recomputes them, and zeros would be displayed.
+    if (this.volts.length !== n) this.volts = new Array(n).fill(0);
     this.voltsPhasor = new Array(n).fill(Complex.ZERO);
   }
 
@@ -690,11 +701,26 @@ export abstract class SimElement {
   validateEditValue(_n: number, value: number): string | null {
     return Number.isFinite(value) ? null : "Enter a finite number.";
   }
+  protected static positiveProblem(value: number): string | null {
+    return Number.isFinite(value) && value > 0 ? null : "Enter a number greater than zero.";
+  }
 
   validateEditChoice(_n: number, _choice: number): string | null { return null; }
 
   /** Elements with changing edit fields can restore their complete parameter state. */
   captureEditState(): (() => void) | null { return null; }
+
+  /** First problem found in the stored parameters, using the same rules as the
+   *  edit dialog; null when they are all valid. Used on import. */
+  validateParameters(): string | null {
+    for (let n = 0; ; n++) {
+      const info = this.getEditInfo(n);
+      if (!info) return null;
+      if (info.choices || info.disabled) continue;
+      const problem = this.validateEditValue(n, info.value);
+      if (problem) return info.name + ": " + problem;
+    }
+  }
 
   /** Change the unit selected for field `n`'s combobox (see EditInfo.unitChoices).
    *  Affects how getEditInfo/setEditValue interpret that field. Default: nothing. */

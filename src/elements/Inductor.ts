@@ -16,8 +16,8 @@ export class Inductor {
     sim.stampResistor(n0, n1, this.compResistance);
   }
 
-  startIteration(voltdiff: number): void {
-    this.curSourceValue = voltdiff / this.compResistance + this.current;
+  startIteration(voltdiff: number, euler: boolean): void {
+    this.curSourceValue = (euler ? 0 : voltdiff / this.compResistance) + this.current;
   }
 
   doStep(sim: SimulationManager): void {

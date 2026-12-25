@@ -1,6 +1,6 @@
 import type { Simulator } from "../core/Simulator";
 import { ElementRegistry } from "../elements/ElementRegistry";
-import { DEFAULT_DISPLAY_SETTINGS, getDisplaySettings, setDisplaySettings } from "../util/format";
+import { DEFAULT_DISPLAY_SETTINGS, getDisplaySettings, parseUnit, setDisplaySettings } from "../util/format";
 
 // Names that stay as toolbar buttons (Wire and Ground); everything else moves
 // into the menu-bar dropdowns.
@@ -16,7 +16,8 @@ interface MenuItem {
 }
 const MENU_BAR: { label: string; items: MenuItem[] }[] = [
   { label: "Edit", items: [{ label: "Copy", command: "copy" }, { label: "Paste", command: "paste" }] },
-  { label: "Analysis", items: [{ label: "Create Impedance Study...", command: "analysis:impedance-study" }] },
+  { label: "Analysis", items: [{ label: "Create Impedance Study...", command: "analysis:impedance-study" },
+    { label: "Set All Sources to f (Hz)", command: "analysis:match-frequencies" }] },
   {
     label: "Components",
     items: [
@@ -91,6 +92,7 @@ export class Menus {
   private modeButtons = new Map<string, HTMLElement>();
   private analysisButtons = new Map<string, HTMLButtonElement>();
   private freqInput!: HTMLInputElement;
+  private stepInput!: HTMLInputElement;
   private menuBar!: HTMLElement;
 
   constructor(sim: Simulator) {
@@ -147,6 +149,7 @@ export class Menus {
     freq.type = "number";
     freq.min = "0";
     freq.step = "any";
+    freq.title = "Global frequency of the phasor analysis";
     freq.value = String(this.sim.sim.analysisFrequency);
     freq.className = "freq-input";
     freq.addEventListener("input", () => {
@@ -155,6 +158,22 @@ export class Menus {
     });
     anG.appendChild(freq);
     this.freqInput = freq;
+    this.label(anG, "Δt (s)");
+    const step = document.createElement("input");
+    step.type = "text";
+    step.className = "freq-input";
+    step.title = "Largest transient time step. Shortened automatically when a source needs a finer one.";
+    step.addEventListener("input", () => {
+      const h = parseUnit(step.value);
+      const valid = h > 0;
+      step.setCustomValidity(valid ? "" : "Enter a time greater than zero, such as 5u.");
+      step.setAttribute("aria-invalid", String(!valid));
+      if (!valid) return;
+      this.sim.sim.setMaxTimeStep(h);
+      this.sim.needAnalyze();
+    });
+    anG.appendChild(step);
+    this.stepInput = step;
 
     const speedG = this.group(tb);
     this.label(speedG, "Speed");
@@ -172,7 +191,7 @@ export class Menus {
 
     this.updateRunButton(this.sim.simRunning);
     this.updateModeButtons(this.sim.mouseMode);
-    this.updateForAnalysisMode(this.sim.sim.analysisMode);
+    this.syncAnalysisSettings();
   }
 
   /** Sync the toolbar to the analysis mode: highlight the active button, enable
@@ -184,6 +203,7 @@ export class Menus {
       btn.classList.toggle("active", name === mode);
     }
     this.freqInput.disabled = !phasor;
+    this.stepInput.disabled = phasor;
     // DC-only sources can't be placed in phasor mode; visually disable them.
     for (const name of DC_ONLY_MODES) {
       this.modeButtons.get(name)?.classList.toggle("item-disabled", phasor);
@@ -198,6 +218,7 @@ export class Menus {
     // Bootstrap may restore a document before build() has created the toolbar.
     if (!this.freqInput) return;
     this.freqInput.value = String(this.sim.sim.analysisFrequency);
+    this.stepInput.value = Number((this.sim.sim.maxTimeStep * 1e6).toPrecision(12)) + "u";
     this.updateForAnalysisMode(this.sim.sim.analysisMode);
   }
 
@@ -243,6 +264,7 @@ export class Menus {
         menuEl.querySelectorAll<HTMLElement>("[data-command]").forEach((item) => {
           const enabled = item.dataset.command === "copy" ? this.sim.commands.canCopy
             : item.dataset.command === "paste" ? this.sim.commands.canPaste
+            : item.dataset.command === "analysis:match-frequencies" ? this.sim.commands.canMatchFrequencies
             : item.dataset.command === "analysis:impedance-study" ? this.sim.commands.canCreateImpedanceStudy : true;
           item.classList.toggle("item-disabled", !enabled);
           item.setAttribute("aria-disabled", String(!enabled));
