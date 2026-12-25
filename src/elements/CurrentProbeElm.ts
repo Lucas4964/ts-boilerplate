@@ -15,6 +15,63 @@ const PROBE_COLOR = "#ffaa44";
 export class CurrentProbeElm extends SimElement {
   private target: SimElement | null = null;
   private targetPost = -1;
+  private preferredTarget: SimElement | null = null;
+  private pendingTargetIndex = -1;
+  private dumpTargetIndex = -1;
+  private preferredPost = -1;
+
+  get binding(): { target: SimElement; postIndex: number } | null {
+    return this.hasTarget() ? { target: this.target!, postIndex: this.targetPost } : null;
+  }
+
+  setPreferredBinding(target: SimElement, postIndex: number): void {
+    if (!target.currentMeasurable() || !Number.isInteger(postIndex) || postIndex < 0 || postIndex >= target.getPostCount()) {
+      throw new Error("Invalid current probe terminal.");
+    }
+    this.preferredTarget = this.target = target;
+    this.preferredPost = this.targetPost = postIndex;
+    this.pendingTargetIndex = -1;
+  }
+
+  private clearPreference(): void {
+    this.preferredTarget = null;
+    this.pendingTargetIndex = this.dumpTargetIndex = this.preferredPost = -1;
+  }
+
+  override setPosition(x: number, y: number, x2: number, y2: number): void {
+    if (x !== this.x || y !== this.y || x2 !== this.x2 || y2 !== this.y2) this.clearPreference();
+    super.setPosition(x, y, x2, y2);
+  }
+  override drag(x: number, y: number): void {
+    this.clearPreference();
+    super.drag(x, y);
+  }
+  override dragHandle(which: number, x: number, y: number): void {
+    this.clearPreference();
+    super.dragHandle(which, x, y);
+  }
+
+  override beforeDump(elmList: SimElement[]): void {
+    this.dumpTargetIndex = this.preferredTarget ? elmList.indexOf(this.preferredTarget) : this.pendingTargetIndex;
+  }
+  override getDumpAttributes(): number[] {
+    const index = this.pendingTargetIndex >= 0 ? this.pendingTargetIndex : this.dumpTargetIndex;
+    return index >= 0 ? [index, this.preferredPost] : [];
+  }
+  override applyDumpAttributes(a: number[]): void {
+    this.clearPreference();
+    this.target = null;
+    this.targetPost = -1;
+    if (Number.isInteger(a[0]) && a[0] >= 0 && Number.isInteger(a[1]) && a[1] >= 0) {
+      this.pendingTargetIndex = a[0];
+      this.preferredPost = a[1];
+    }
+  }
+
+  getPreferredAttributes(elmList: SimElement[]): number[] {
+    const index = this.preferredTarget ? elmList.indexOf(this.preferredTarget) : this.pendingTargetIndex;
+    return index >= 0 ? [index, this.preferredPost] : [];
+  }
 
   override getType(): string {
     return "CurrentProbeElm";
@@ -32,10 +89,20 @@ export class CurrentProbeElm extends SimElement {
     return { dx: 22, dy: -22 }; // a short tail to the label
   }
 
-  // Bind to the nearest current-carrying terminal of another element. Re-run each
-  // analyze, so moving the probe (or the target) re-targets; only the probe's own
-  // position is persisted (no fragile element reference in the dump).
+  // Ordinary probes bind by position each analyze. A study may pin a terminal;
+  // its optional list index is restored once, then retained as an object link.
   override bindMeasurement(elmList: SimElement[]): void {
+    if (this.pendingTargetIndex >= 0) {
+      this.preferredTarget = elmList[this.pendingTargetIndex] ?? null;
+      this.pendingTargetIndex = -1;
+    }
+    if (this.preferredTarget && elmList.includes(this.preferredTarget)
+      && this.preferredTarget.currentMeasurable() && this.preferredPost >= 0 && this.preferredPost < this.preferredTarget.getPostCount()) {
+      this.target = this.preferredTarget;
+      this.targetPost = this.preferredPost;
+      return;
+    }
+    this.clearPreference();
     let best: SimElement | null = null;
     let bestPost = -1;
     let bestD = Infinity;

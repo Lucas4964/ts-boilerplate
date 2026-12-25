@@ -1,4 +1,4 @@
-type TextMode = "import" | "export";
+type TextMode = "import" | "export" | "error";
 
 /** A multiline transport for circuit records, independent of the system clipboard. */
 export class CircuitTextDialog {
@@ -6,9 +6,9 @@ export class CircuitTextDialog {
 
   static get isOpen(): boolean { return this.current !== null; }
 
-  static open(mode: TextMode, text: string, onImport?: (text: string) => void): void {
+  static open(mode: TextMode, text: string, onImport?: (text: string) => void, notice = ""): void {
     this.current?.close();
-    this.current = new CircuitTextDialog(mode, text, onImport);
+    this.current = new CircuitTextDialog(mode, text, onImport, notice);
   }
 
   private overlay = document.createElement("div");
@@ -16,17 +16,18 @@ export class CircuitTextDialog {
   private error = document.createElement("div");
   private previousFocus = document.activeElement as HTMLElement | null;
 
-  private constructor(private mode: TextMode, text: string, private onImport?: (text: string) => void) {
-    const titleText = mode === "import" ? "Import circuit" : "Export circuit";
+  private constructor(private mode: TextMode, text: string, private onImport?: (text: string) => void, notice = "") {
+    const titleText = mode === "import" ? "Import circuit" : mode === "export" ? "Export circuit" : "Cannot create impedance study";
     this.overlay.className = "dialog-overlay";
     this.overlay.setAttribute("role", "dialog");
     this.overlay.setAttribute("aria-modal", "true");
     this.overlay.setAttribute("aria-label", titleText);
     const box = document.createElement("div");
-    box.className = "dialog circuit-text-dialog";
+    box.className = "dialog circuit-text-dialog" + (mode === "error" ? " study-error-dialog" : "");
     const title = document.createElement("h2");
     title.textContent = titleText;
     this.textarea.value = text;
+    this.textarea.hidden = mode === "error";
     this.textarea.readOnly = mode === "export";
     this.textarea.spellcheck = false;
     this.textarea.wrap = "off";
@@ -37,6 +38,7 @@ export class CircuitTextDialog {
     });
     this.error.className = "field-error";
     this.error.setAttribute("role", "alert");
+    this.error.textContent = mode === "error" ? text : notice;
     const buttons = document.createElement("div");
     buttons.className = "buttons";
     const close = document.createElement("button");
@@ -49,14 +51,16 @@ export class CircuitTextDialog {
       if (mode === "import") this.submit();
       else void this.copy(action);
     });
-    buttons.append(close, action);
+    buttons.append(close);
+    if (mode !== "error") buttons.append(action);
     box.append(title, this.textarea, this.error, buttons);
     this.overlay.appendChild(box);
     this.overlay.addEventListener("pointerdown", (e) => {
       if (e.target === this.overlay) this.close();
     });
     document.body.appendChild(this.overlay);
-    this.textarea.focus();
+    if (mode === "error") close.focus();
+    else this.textarea.focus();
     if (mode === "export") this.textarea.select();
     window.addEventListener("keydown", this.onKey, true);
   }
@@ -92,7 +96,7 @@ export class CircuitTextDialog {
       this.submit();
       e.preventDefault();
     } else if (e.key === "Tab") {
-      const controls = Array.from(this.overlay.querySelectorAll<HTMLElement>("textarea, button"));
+      const controls = Array.from(this.overlay.querySelectorAll<HTMLElement>("textarea, button")).filter((control) => !control.hidden);
       const first = controls[0];
       const last = controls[controls.length - 1];
       if (e.shiftKey && document.activeElement === first) { last.focus(); e.preventDefault(); }

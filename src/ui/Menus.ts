@@ -16,6 +16,7 @@ interface MenuItem {
 }
 const MENU_BAR: { label: string; items: MenuItem[] }[] = [
   { label: "Edit", items: [{ label: "Copy", command: "copy" }, { label: "Paste", command: "paste" }] },
+  { label: "Analysis", items: [{ label: "Create Impedance Study...", command: "analysis:impedance-study" }] },
   {
     label: "Components",
     items: [
@@ -193,6 +194,13 @@ export class Menus {
     }
   }
 
+  syncAnalysisSettings(): void {
+    // Bootstrap may restore a document before build() has created the toolbar.
+    if (!this.freqInput) return;
+    this.freqInput.value = String(this.sim.sim.analysisFrequency);
+    this.updateForAnalysisMode(this.sim.sim.analysisMode);
+  }
+
   updateRunButton(running: boolean): void {
     this.runButton.textContent = running ? "Stop" : "Run";
     this.runButton.classList.toggle("active", running);
@@ -234,7 +242,8 @@ export class Menus {
         const isOpen = menuEl.classList.contains("open");
         menuEl.querySelectorAll<HTMLElement>("[data-command]").forEach((item) => {
           const enabled = item.dataset.command === "copy" ? this.sim.commands.canCopy
-            : item.dataset.command === "paste" ? this.sim.commands.canPaste : true;
+            : item.dataset.command === "paste" ? this.sim.commands.canPaste
+            : item.dataset.command === "analysis:impedance-study" ? this.sim.commands.canCreateImpedanceStudy : true;
           item.classList.toggle("item-disabled", !enabled);
           item.setAttribute("aria-disabled", String(!enabled));
         });

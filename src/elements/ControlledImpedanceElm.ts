@@ -1,4 +1,4 @@
-import { SimElement, PowerControl } from "./SimElement";
+import { SimElement, PowerControl, CurrentSense, CurrentSensePhasor } from "./SimElement";
 import { Graphics } from "../ui/Graphics";
 import { Point } from "../geom/Point";
 import { EditInfo } from "./EditInfo";
@@ -79,6 +79,15 @@ export class ControlledImpedanceElm extends SimElement {
     return !this.notConverged && !this.saturated;
   }
 
+  /** Series impedance of the admittance actually used by the last phasor solve. */
+  getEquivalentImpedance(): Complex | null {
+    if (!this.hasValidPhasorOperatingPoint) return null;
+    const scale = Math.max(Math.abs(this.yUsed.re), Math.abs(this.yUsed.im));
+    if (!Number.isFinite(scale) || scale === 0) return null;
+    const z = Complex.ONE.div(this.yUsed.scale(1 / scale)).scale(1 / scale);
+    return Number.isFinite(z.re) && Number.isFinite(z.im) ? z : null;
+  }
+
   override getType(): string {
     return "ControlledImpedanceElm";
   }
@@ -105,11 +114,23 @@ export class ControlledImpedanceElm extends SimElement {
   /** Y = (P − jQ)/|V|² at the given operating-point magnitude, clamped to Y_MAX
    *  so an infeasible P collapses gracefully instead of diverging. Sets
    *  {@link saturated} as a side effect. */
-  private admittanceFor(vmag: number): Complex {
+  private admittanceFor(vmag: number, trackLimit = true): Complex {
     const y = new Complex(this.power, -this.reactivePower()).scale(1 / (vmag * vmag));
     const ymag = y.abs();
-    this.saturated = ymag > Y_MAX;
-    return this.saturated ? y.scale(Y_MAX / ymag) : y;
+    const limited = ymag > Y_MAX;
+    if (trackLimit) this.saturated = limited;
+    return limited ? y.scale(Y_MAX / ymag) : y;
+  }
+
+  // Expose the existing linear stamp to a bound current-controlled source. It
+  // must use this Newton iteration's control voltage, not the previous yUsed.
+  override currentSense(): CurrentSense {
+    return { kind: "linear", p: this.nodes[0], n: this.nodes[1], g: 0, iConst: 0 };
+  }
+  override currentSensePhasor(): CurrentSensePhasor {
+    const open = this.power === 0 && this.reactivePower() === 0;
+    const y = open ? Complex.ZERO : this.controlV > V_EPS ? this.admittanceFor(this.controlV, false) : new Complex(Y_OPEN, 0);
+    return { kind: "linear", p: this.nodes[0], n: this.nodes[1], y, iConst: Complex.ZERO };
   }
 
   // --- transient: this element is phasor-only, so it stamps nothing (open) ---

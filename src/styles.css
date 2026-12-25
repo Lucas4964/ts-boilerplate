@@ -304,6 +304,8 @@ body {
 }
 
 .circuit-text-dialog .field-error { max-width: 100%; }
+.circuit-text-dialog textarea[hidden] { display: none; }
+.study-error-dialog { width: 440px; }
 
 .series-rl-dialog { width: 460px; min-width: 0; }
 .series-rl-dialog .field { flex-wrap: wrap; }

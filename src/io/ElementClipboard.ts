@@ -1,6 +1,7 @@
 import { SimElement } from "../elements/SimElement";
 import { ElementRegistry } from "../elements/ElementRegistry";
 import { ControlledSourceElm } from "../elements/ControlledSourceElm";
+import { CurrentProbeElm } from "../elements/CurrentProbeElm";
 
 interface ElementSnapshot {
   type: string;
@@ -22,7 +23,7 @@ export class ElementClipboard {
   copy(elements: SimElement[]): void {
     if (!elements.length) return;
     this.snapshots = elements.map((el) => {
-      const attributes = el.getDumpAttributes().slice();
+      const attributes = el instanceof CurrentProbeElm ? [] : el.getDumpAttributes().slice();
       const target = el instanceof ControlledSourceElm ? el.controlTarget : null;
       // Serialized source indices belong to the original circuit; links are remapped below.
       if (el instanceof ControlledSourceElm) attributes[2] = -1;

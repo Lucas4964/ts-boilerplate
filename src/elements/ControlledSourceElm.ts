@@ -49,6 +49,10 @@ export abstract class ControlledSourceElm extends SimElement {
   controlTarget: SimElement | null = null;
   private pendingTargetIndex = -1;
 
+  get controlQuantity(): "current" | "voltage" {
+    return this.currentControl() ? "current" : "voltage";
+  }
+
   protected posts: Point[] = Array.from({ length: 4 }, () => new Point());
   protected cposts: Point[] = Array.from({ length: 4 }, () => new Point());
 

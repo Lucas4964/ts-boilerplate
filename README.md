@@ -67,8 +67,44 @@ regression tests, and `npm run build` for type checking and production output.
 Import and Export use multiline text dialogs to preserve one element per line.
 Import also recovers records concatenated by older single-line dialogs, even
 without spaces between records. Invalid text displays an error and leaves the
-current circuit intact; successful imports can be undone. The analysis mode
-and global phasor frequency remain the current toolbar settings.
+current circuit intact; successful imports can be undone. New exports include
+optional analysis-mode and global-frequency metadata; import and undo restore
+it when present. Older files keep the current toolbar settings.
+
+## Independent Impedance Studies
+
+In Phasor mode, **Analysis > Create Impedance Study...** captures a separately
+solved copy of the current circuit. Constant-power loads become ordinary series
+R-L or R-C elements at that operating point. Resistive and purely reactive loads
+use one component; zero-power loads become true **Open Circuit** elements.
+The original circuit, results, undo history and internal clipboard are unchanged.
+
+The copy is solved again and its external voltages and preserved terminal
+currents must agree within `1e-6 * max(1, abs(reference))`. Failed, limited or
+non-finite flows, unsafe intermediate-node geometry and failed equivalence checks
+reject the study. New series nodes use the grid, avoid existing terminals and
+component/wire spans, and search up to 32 perpendicular grid steps.
+
+Each execution opens a separate **Impedance Study** browser tab with its own
+simulation, empty history and clipboard, and the original frequency and view.
+Its physical R/L/C values remain fixed: changing voltage no longer holds power
+constant, and changing frequency changes reactance normally. Apply a short only
+with a suitable feeding impedance; ideal-source/ideal-wire loops can still be
+singular. This is operating-point load conversion, not a Thevenin equivalent.
+
+Voltage controls of split loads use a differential probe across the whole pair.
+Current controls retain the original direction. Current probes preserve their
+chosen terminal through save/load, including multi-terminal devices; moving,
+rotating or pasting a probe resumes identification by position. These optional
+probe associations and the existing R/L/C records survive export/import and undo.
+
+Study documents are stored in the new tab's `sessionStorage`, without an opener
+link to the original. Reload preserves the latest circuit, mode, frequency and
+view, but starts with empty history. Closing the tab ends that session. If a popup
+or storage is blocked, the converted document is offered in the export dialog.
+An invalid/missing study session shows an error instead of loading the demo.
+The solver's existing GMIN regularization also applies to new series nodes; if
+its influence exceeds the equivalence tolerance, conversion is rejected.
 
 ## Using it
 

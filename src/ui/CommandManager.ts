@@ -6,6 +6,10 @@ import { CircuitTextDialog } from "./CircuitTextDialog";
 import { SeriesRLDialog } from "./SeriesRLDialog";
 import { createSeriesRL } from "../util/seriesRL";
 import type { SeriesRLSettings } from "../util/seriesRL";
+import type { CircuitDocument } from "../io/Serializer";
+import { ControlledImpedanceElm } from "../elements/ControlledImpedanceElm";
+import { createImpedanceStudy } from "../util/impedanceStudy";
+import { reserveStudyTab, closeStudyTab, deliverStudy } from "../io/StudySession";
 
 // Central command dispatch + keyboard shortcuts (mirrors CircuitJS's
 // CommandManager.menuPerformed). The menu and key handlers funnel through
@@ -19,6 +23,10 @@ export class CommandManager {
 
   get canPaste(): boolean { return this.clipboard.hasContent; }
   get canCopy(): boolean { return this.sim.elmList.some((el) => el.selected); }
+  get canCreateImpedanceStudy(): boolean {
+    return this.sim.sim.analysisMode === "phasor" && this.sim.elmList.some((el) => el instanceof ControlledImpedanceElm)
+      && !EditDialog.isOpen && !CircuitTextDialog.isOpen && !SeriesRLDialog.isOpen;
+  }
 
   constructor(sim: Simulator) {
     this.sim = sim;
@@ -30,6 +38,10 @@ export class CommandManager {
 
   perform(cmd: string): void {
     if (EditDialog.isOpen || CircuitTextDialog.isOpen || SeriesRLDialog.isOpen) return;
+    if (cmd === "analysis:impedance-study") {
+      if (this.canCreateImpedanceStudy) this.createStudy();
+      return;
+    }
     if (cmd === "copy") {
       this.clipboard.copy(this.sim.elmList.filter((el) => el.selected));
       return;
@@ -102,33 +114,66 @@ export class CommandManager {
   }
 
   pushUndo(): void {
-    this.undoStack.push(Serializer.dump(this.sim.elmList));
+    this.undoStack.push(this.documentText());
     if (this.undoStack.length > 50) this.undoStack.shift();
   }
 
   private undo(): void {
     const t = this.undoStack.pop();
     if (t !== undefined) {
-      this.sim.elmList = Serializer.load(t);
-      this.sim.clearSelection();
-      this.sim.needAnalyze();
+      this.restoreDocument(Serializer.loadDocument(t));
     }
   }
 
   private exportCircuit(): void {
-    const text = Serializer.dump(this.sim.elmList);
+    const text = this.documentText();
     CircuitTextDialog.open("export", text);
   }
 
   private importCircuit(): void {
     CircuitTextDialog.open("import", "", (text) => {
-      const elements = Serializer.load(text);
-      if (!elements.length) throw new Error("Enter at least one circuit element.");
+      const document = Serializer.loadDocument(text);
+      if (!document.elements.length) throw new Error("Enter at least one circuit element.");
       this.pushUndo();
-      this.sim.elmList = elements;
-      this.sim.clearSelection();
-      this.sim.needAnalyze();
+      this.restoreDocument(document);
     });
+  }
+
+  documentText(): string {
+    const engine = this.sim.sim;
+    return Serializer.dumpDocument(this.sim.elmList, engine ? { mode: engine.analysisMode, frequency: engine.analysisFrequency } : undefined);
+  }
+
+  restoreDocument(document: CircuitDocument): void {
+    this.sim.elmList = document.elements;
+    if (document.metadata) {
+      this.sim.sim.setAnalysisMode(document.metadata.mode);
+      this.sim.sim.setAnalysisFrequency(document.metadata.frequency);
+      if ((document.metadata.mode === "phasor" && CommandManager.DC_ONLY_MODES.has(this.sim.mouseMode))
+        || (document.metadata.mode === "transient" && this.sim.mouseMode === "ControlledImpedanceElm")) {
+        this.sim.setMouseMode("select");
+      }
+      this.sim.menus.syncAnalysisSettings();
+    }
+    this.sim.clearSelection();
+    this.sim.needAnalyze();
+  }
+
+  private createStudy(): void {
+    const tab = reserveStudyTab();
+    try {
+      const study = createImpedanceStudy(this.sim.elmList, this.sim.sim.analysisFrequency, this.sim.gridSize);
+      const circuit = Serializer.dumpDocument(study.elements, { mode: "phasor", frequency: study.frequency });
+      const data = { version: 1 as const, circuit,
+        view: { scale: this.sim.scale, originX: this.sim.originX, originY: this.sim.originY, gridSize: this.sim.gridSize } };
+      if (!deliverStudy(tab, data, window.location.href)) {
+        CircuitTextDialog.open("export", circuit, undefined,
+          "The study tab or its storage is unavailable. The converted circuit is ready to export.");
+      }
+    } catch (error) {
+      closeStudyTab(tab);
+      CircuitTextDialog.open("error", error instanceof Error ? error.message : "Could not create this study.");
+    }
   }
 
   // Single-key shortcuts that select an element-insertion tool (case-insensitive).

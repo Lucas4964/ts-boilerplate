@@ -2,6 +2,7 @@
 // the ElementRegistry. This is the single place to add a new element's import
 // — the runtime analog of the GWT generator scanning CircuitElm subtypes.
 import "./WireElm";
+import "./OpenCircuitElm";
 import "./ResistorElm";
 import "./CapacitorElm";
 import "./InductorElm";
