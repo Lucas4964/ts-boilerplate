@@ -4,6 +4,8 @@ import { Simulator } from "./core/Simulator";
 import { ElementRegistry } from "./elements/ElementRegistry";
 import type { SimElement } from "./elements/SimElement";
 import { readStudySession, saveStudySession, studySessionKey } from "./io/StudySession";
+import type { StudySessionData } from "./io/StudySession";
+import { DraftSaver, rawDraft, readDraft } from "./io/Draft";
 import { Serializer } from "./io/Serializer";
 import { CircuitTextDialog } from "./ui/CircuitTextDialog";
 
@@ -16,26 +18,46 @@ const infopanel = document.getElementById("infopanel") as HTMLElement;
 
 loadDisplaySettings();
 const sim = new Simulator({ canvas, toolbar, infobar, infopanel });
+const session = (): StudySessionData => ({ version: 1, circuit: sim.commands.documentText(),
+  view: { scale: sim.scale, originX: sim.originX, originY: sim.originY, gridSize: sim.gridSize } });
+const restore = (data: StudySessionData): void => {
+  sim.commands.restoreDocument(Serializer.loadDocument(data.circuit));
+  Object.assign(sim, data.view);
+};
+const message = (error: unknown): string => error instanceof Error ? error.message : String(error);
 let studyError: string | null = null;
-try {
-  if (studySessionKey(window.location.hash)) {
-    const study = readStudySession(window.location.hash, window.sessionStorage)!;
-    sim.commands.restoreDocument(Serializer.loadDocument(study.circuit));
-    Object.assign(sim, study.view);
-    document.title = "Impedance Study";
+let lostDraft: { text: string; notice: string } | null = null;
+if (window.location.hash.startsWith("#study=")) {
+  document.title = "Impedance Study";
+  try {
+    restore(readStudySession(window.location.hash, window.sessionStorage)!);
     window.addEventListener("pagehide", () => {
       try {
-        saveStudySession(window.location.hash, window.sessionStorage, { version: 1, circuit: sim.commands.documentText(),
-          view: { scale: sim.scale, originX: sim.originX, originY: sim.originY, gridSize: sim.gridSize } });
+        if (studySessionKey(window.location.hash)) saveStudySession(window.location.hash, window.sessionStorage, session());
       } catch (error) { console.warn("Could not preserve impedance study on reload.", error); }
     });
-  } else loadDemoCircuit(sim);
-} catch (error) {
-  studyError = error instanceof Error ? error.message : "Could not restore this study.";
-  document.title = "Impedance Study";
+  } catch (error) { studyError = message(error); }
+} else {
+  // The working circuit is kept across reloads; a study tab has its own session above.
+  let storage: Storage | null = null;
+  try { storage = window.localStorage; } catch { /* Storage is optional. */ }
+  let draft: StudySessionData | null = null;
+  try { draft = storage && readDraft(storage); } catch (error) {
+    // Hand the text back instead of overwriting it silently with the next save.
+    lostDraft = { text: rawDraft(storage!), notice: "The saved circuit could not be restored: " + message(error) + " This is its text." };
+  }
+  if (draft) restore(draft); else loadDemoCircuit(sim);
+  if (storage) {
+    const saver = new DraftSaver(storage, session);
+    const save = (): void => { if (!CircuitTextDialog.isOpen) saver.save(); };
+    window.setInterval(save, 2000);
+    window.addEventListener("pagehide", save);
+    document.addEventListener("visibilitychange", save);
+  }
 }
 sim.init();
 if (studyError) CircuitTextDialog.open("error", studyError);
+if (lostDraft) CircuitTextDialog.open("export", lostDraft.text, undefined, lostDraft.notice);
 
 // Dev-only: expose the simulator for debugging in the browser console.
 if (import.meta.env.DEV) {

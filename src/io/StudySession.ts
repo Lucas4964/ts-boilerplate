@@ -16,14 +16,19 @@ export function readStudySession(hash: string, storage: Pick<Storage, "getItem">
   if (!key) return null;
   const text = storage.getItem(key);
   if (!text) throw new Error("This impedance study is not available in this tab.");
+  return parseSession(text);
+}
+
+/** Validate a stored circuit + view (an impedance study or the autosaved draft). */
+export function parseSession(text: string): StudySessionData {
   const data = JSON.parse(text) as StudySessionData;
   const view = data?.view;
   if (data?.version !== 1 || typeof data.circuit !== "string" || !view
     || ![view.scale, view.originX, view.originY, view.gridSize].every(Number.isFinite)
     || view.scale < 0.25 || view.scale > 4 || view.gridSize <= 0) {
-    throw new Error("Invalid impedance study session.");
+    throw new Error("Invalid saved circuit.");
   }
-  if (!Serializer.loadDocument(data.circuit).metadata) throw new Error("Missing study analysis metadata.");
+  if (!Serializer.loadDocument(data.circuit).metadata) throw new Error("Missing circuit analysis metadata.");
   return { version: 1, circuit: data.circuit,
     view: { scale: view.scale, originX: view.originX, originY: view.originY, gridSize: view.gridSize } };
 }

@@ -1,3 +1,5 @@
+import { downloadText } from "../io/download";
+
 type TextMode = "import" | "export" | "error";
 
 /** A multiline transport for circuit records, independent of the system clipboard. */
@@ -17,7 +19,7 @@ export class CircuitTextDialog {
   private previousFocus = document.activeElement as HTMLElement | null;
 
   private constructor(private mode: TextMode, text: string, private onImport?: (text: string) => void, notice = "") {
-    const titleText = mode === "import" ? "Import circuit" : mode === "export" ? "Export circuit" : "Cannot create impedance study";
+    const titleText = mode === "import" ? "Import circuit" : mode === "export" ? "Export circuit" : "Something went wrong";
     this.overlay.className = "dialog-overlay";
     this.overlay.setAttribute("role", "dialog");
     this.overlay.setAttribute("aria-modal", "true");
@@ -52,7 +54,7 @@ export class CircuitTextDialog {
       else void this.copy(action);
     });
     buttons.append(close);
-    if (mode !== "error") buttons.append(action);
+    if (mode !== "error") buttons.append(this.fileButton(), action);
     box.append(title, this.textarea, this.error, buttons);
     this.overlay.appendChild(box);
     this.overlay.addEventListener("pointerdown", (e) => {
@@ -63,6 +65,32 @@ export class CircuitTextDialog {
     else this.textarea.focus();
     if (mode === "export") this.textarea.select();
     window.addEventListener("keydown", this.onKey, true);
+  }
+
+  /** Import: read a file into the text box, to be checked before importing. Export: download it. */
+  private fileButton(): HTMLButtonElement {
+    const button = document.createElement("button");
+    if (this.mode === "export") {
+      button.textContent = "Download";
+      button.addEventListener("click", () => downloadText("circuit.txt", this.textarea.value, "text/plain"));
+      return button;
+    }
+    button.textContent = "Open File...";
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = ".txt,text/plain";
+    input.addEventListener("change", () => {
+      const file = input.files?.[0];
+      if (!file) return;
+      file.text().then((text) => {
+        this.textarea.value = text;
+        this.error.textContent = "";
+        this.textarea.removeAttribute("aria-invalid");
+      }, () => { this.error.textContent = "Could not read this file."; });
+      input.value = "";
+    });
+    button.addEventListener("click", () => input.click());
+    return button;
   }
 
   private submit(): void {

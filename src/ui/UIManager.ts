@@ -48,9 +48,19 @@ export class UIManager {
   }
 
   private loop = (): void => {
-    this.updateCircuit();
+    // Schedule first: an error in one frame must not freeze the app for good.
     requestAnimationFrame(this.loop);
+    try {
+      this.updateCircuit();
+      this.frameError = "";
+    } catch (error) {
+      const text = "⚠ Internal error: " + (error instanceof Error ? error.message : String(error)) + ". Undo (Ctrl+Z) the last change; Export still works.";
+      if (text !== this.frameError) console.error(error); // once, not 60 times a second
+      this.frameError = text;
+      if (this.sim.infobarEl.textContent !== text) this.sim.infobarEl.textContent = text;
+    }
   };
+  private frameError = "";
 
   updateCircuit(): void {
     const s = this.sim;
@@ -112,6 +122,9 @@ export class UIManager {
     );
     this.drawGrid();
     for (const e of s.elmList) e.draw(g);
+    g.setColor("#ff4040");
+    g.setLineWidth(2);
+    for (const p of s.sim.badConnections) g.drawCircle(p.x, p.y, 6);
     if (s.mouse.pastePreview.length) {
       ctx.save();
       ctx.globalAlpha = 0.55;
@@ -168,6 +181,8 @@ export class UIManager {
     const s = this.sim;
     let notices = "";
     if (s.elmList.length > 0 && !s.sim.hasGround) notices += "    ⚠ no ground: voltages are relative to an arbitrary node";
+    const loose = s.sim.badConnections.length;
+    if (loose > 0) notices += `    ⚠ ${loose} terminal${loose > 1 ? "s touch" : " touches"} another element without connecting (red circle)`;
     const other = s.elmList.map((el) => el.getOscillationFrequency()).find((f) => f > 0 && f !== s.sim.analysisFrequency);
     if (other !== undefined) {
       notices += `    ⚠ a source is set to ${getUnitText(other, "Hz")} (transient) but phasor uses ${getUnitText(s.sim.analysisFrequency, "Hz")}`;

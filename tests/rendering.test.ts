@@ -135,7 +135,7 @@ function panelHarness() {
   let selected: any = { getInfoPhasor: () => lines, getInfo: () => ["Resistor", "I = 1 A"] };
   const sim: any = {
     infobarEl: new Node(), infopanelEl: new Node(),
-    sim: { analysisMode: "phasor", analysisFrequency: 60, stopMessage: null, time: 0 },
+    sim: { analysisMode: "phasor", analysisFrequency: 60, stopMessage: null, time: 0, badConnections: [] },
     mouse: {}, scale: 1, elmList: [], mouseMode: "select", simRunning: false,
     getSelected: () => selected, operatingFrequency: () => 0,
   };

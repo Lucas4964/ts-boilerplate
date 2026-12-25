@@ -108,9 +108,11 @@ const SUFFIXES: Record<string, number> = {
   G: 1e9,
 };
 
-/** Parse "4.7k", "100n", "2.2M", "0.001" etc. Returns NaN if unparseable. */
+/** Parse "4.7k", "4,7k", "100n", "2.2M", "0.001" etc. Returns NaN if unparseable.
+ *  A comma is a decimal separator, never a thousands one: "1,000" is 1 and
+ *  "1,234.5" is refused. */
 export function parseUnit(text: string): number {
-  const m = text.trim().match(/^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*([pnumµkMG]?)$/);
+  const m = text.trim().replace(/^([^.,]*),([^.,]*)$/, "$1.$2").match(/^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*([pnumµkMG]?)$/);
   if (!m) return NaN;
   const base = parseFloat(m[1]);
   if (!Number.isFinite(base)) return NaN;

@@ -220,32 +220,7 @@ export class ThreePhaseTransformerElm extends SimElement {
   // Rotate in place (single element) or orbit the group pivot, advancing the
   // orientation state; the canonical (horizontal) footprint is preserved.
   override rotate(quarter: number, cx: number, cy: number, snap: (v: number) => number): void {
-    const bx = (this.x + this.x2) / 2;
-    const by = (this.y + this.y2) / 2;
-    const dx = bx - cx;
-    const dy = by - cy;
-    let ndx: number, ndy: number;
-    if (quarter === 1) {
-      ndx = -dy;
-      ndy = dx;
-    } else if (quarter === -1) {
-      ndx = dy;
-      ndy = -dx;
-    } else {
-      ndx = -dx;
-      ndy = -dy;
-    }
-    const ncx = snap(cx + ndx);
-    const ncy = snap(cy + ndy);
-    const hw = (this.x2 - this.x) / 2;
-    const hh = (this.y2 - this.y) / 2;
-    this.x = ncx - hw;
-    this.y = ncy - hh;
-    this.x2 = ncx + hw;
-    this.y2 = ncy + hh;
-    const q = quarter === -1 ? 3 : quarter;
-    this.orientation = (this.orientation + q) % 4;
-    this.setPoints();
+    this.rotateBox(quarter, cx, cy, snap, () => { this.orientation = (this.orientation + quarter + 4) % 4; });
   }
 
   // --- transient (branch-current companion) ---------------------------------
@@ -573,6 +548,6 @@ registerElement({
   name: "ThreePhaseTransformerElm",
   label: "3φ Transformer",
   group: "Passive",
-  dumpType: 122,
+  dumpType: 123,
   ctor: (x, y) => new ThreePhaseTransformerElm(x, y),
 });

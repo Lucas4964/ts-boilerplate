@@ -1,0 +1,155 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import "../src/elements/index";
+import { ElementRegistry } from "../src/elements/ElementRegistry";
+import type { SimElement } from "../src/elements/SimElement";
+import { SimulationManager } from "../src/core/SimulationManager";
+import { Serializer } from "../src/io/Serializer";
+import { DraftSaver, rawDraft, readDraft } from "../src/io/Draft";
+import { CommandManager } from "../src/ui/CommandManager";
+import { MouseManager } from "../src/ui/MouseManager";
+import { UIManager } from "../src/ui/UIManager";
+import { parseUnit } from "../src/util/format";
+import powerNetwork from "./fixtures/power-network.txt";
+
+type AnyElm = SimElement & Record<string, any>;
+function make(type: string, x: number, y: number, x2: number, y2: number): AnyElm {
+  const el = ElementRegistry.createByName(type, x, y)! as AnyElm;
+  el.setPosition(x, y, x2, y2);
+  return el;
+}
+/** The parts of Simulator that editing needs, without a DOM. */
+function editor(elements: SimElement[]): any {
+  const sim: any = {
+    elmList: elements, sim: new SimulationManager(), gridSize: 16, scale: 1, originX: 0, originY: 0, mouseMode: "select",
+    canvas: { getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600 }), style: {}, setPointerCapture() {}, releasePointerCapture() {}, hasPointerCapture: () => false },
+    menus: { syncAnalysisSettings() {}, updateForAnalysisMode() {} },
+    snap: (v: number) => Math.round(v / 16) * 16, toWorldX: (v: number) => v, toWorldY: (v: number) => v,
+    clearSelection() { this.elmList.forEach((el: SimElement) => el.selected = false); },
+    needAnalyze() {}, setMouseMode(mode: string) { this.mouseMode = mode; },
+    deleteSelected() { this.elmList = this.elmList.filter((el: SimElement) => !el.selected); },
+  };
+  sim.mouse = new MouseManager(sim);
+  sim.commands = new CommandManager(sim);
+  sim.pointer = (kind: "onDown" | "onMove" | "onUp", x: number, y: number) =>
+    sim.mouse[kind]({ button: 0, pointerId: 1, clientX: x, clientY: y, preventDefault() {} });
+  return sim;
+}
+
+test("rotating a group keeps every terminal of box-shaped parts on its wire", () => {
+  for (const type of ["TransformerElm", "IdealTransformerElm", "ThreePhaseTransformerElm", "VCVSElm"]) {
+    for (let w = 2; w <= 10; w++) for (let h = 2; h <= 10; h++) for (const direction of ["cw", "ccw", "180"]) {
+      const block = make(type, 320, 160, 320 + w * 16, 160 + h * 16);
+      if (type === "VCVSElm") { block.setRemote(false); block.setPoints(); }
+      const wires = Array.from({ length: block.getPostCount() }, (_, i) => {
+        const p = block.getPost(i);
+        return make("WireElm", p.x, p.y, p.x + (i % 2 ? 80 : -112), p.y + 16 * i);
+      });
+      const sim = editor([block, ...wires]);
+      for (const el of sim.elmList) el.selected = true;
+      for (let turn = 0; turn < 4; turn++) {
+        sim.commands.perform("rotate:" + direction);
+        wires.forEach((wire, i) => {
+          const p = block.getPost(i);
+          assert.deepEqual([wire.x, wire.y], [p.x, p.y], `${type} ${w}x${h} ${direction} turn ${turn} post ${i}`);
+        });
+      }
+    }
+  }
+});
+
+test("terminals that only touch another element are reported, real connections are not", () => {
+  const engine = new SimulationManager();
+  const report = (elements: SimElement[]): number[][] => {
+    engine.analyzeCircuit(elements);
+    return engine.badConnections.map((p) => [p.x, p.y]);
+  };
+  const wire = make("WireElm", 0, 0, 192, 0);
+  assert.deepEqual(report([wire, make("ResistorElm", 96, 0, 96, 96)]), [[96, 0]]); // ends in the middle of a wire
+  assert.deepEqual(report([wire, make("WireElm", 96, -96, 96, 96)]), []); // a plain crossing
+  assert.deepEqual(report([wire, make("ResistorElm", 192, 0, 192, 96)]), []);
+  assert.deepEqual(report([wire, make("ResistorElm", 96, 0, 96, 96), make("WireElm", 96, 0, 192, 0)]), []); // same net anyway
+  // A junction drawn over a foreign wire, and a wire through a transformer
+  assert.deepEqual(report([wire, make("ResistorElm", 96, 0, 96, 96), make("ResistorElm", 96, 0, 96, -96)]), [[96, 0]]);
+  const block = make("ThreePhaseTransformerElm", 320, 0, 432, 96);
+  assert.deepEqual(report([block, make("WireElm", 256, 16, 336, 16)]), [[336, 16]]);
+  assert.deepEqual(report([block, make("WireElm", 256, 0, 320, 0)]), []);
+  assert.deepEqual(report([wire, make("VoltageProbeElm", 32, 0, 32, -40)]), [[32, 0]]);
+  assert.deepEqual(report(Serializer.load(powerNetwork)), []);
+  assert.deepEqual(report([]), []);
+});
+
+test("clicking does not create undo steps, dragging creates one, and redo restores it", () => {
+  const resistor = make("ResistorElm", 160, 160, 256, 160);
+  resistor.setBbox(160, 150, 256, 170);
+  const sim = editor([resistor]);
+  const original = sim.commands.documentText();
+  sim.pointer("onDown", 208, 160); sim.pointer("onMove", 210, 161); sim.pointer("onUp", 210, 161);
+  sim.pointer("onDown", 262, 164); sim.pointer("onMove", 263, 165); sim.pointer("onUp", 263, 165); // beside an end
+  assert.equal(sim.commands.canUndo, false);
+  assert.equal(sim.commands.documentText(), original);
+
+  sim.pointer("onDown", 208, 160); sim.pointer("onMove", 240, 160); sim.pointer("onMove", 272, 192); sim.pointer("onUp", 272, 192);
+  const moved = sim.commands.documentText();
+  assert.notEqual(moved, original);
+  assert.equal(sim.commands.undoStack.length, 1);
+  sim.commands.perform("undo");
+  assert.equal(sim.commands.documentText(), original);
+  sim.commands.perform("redo");
+  assert.equal(sim.commands.documentText(), moved);
+  sim.commands.perform("undo");
+  sim.commands.pushUndo(); // an edit that ends up changing nothing (cancelled dialog)
+  assert.equal(sim.commands.canRedo, false);
+  sim.commands.perform("undo");
+  assert.equal(sim.commands.documentText(), original);
+});
+
+test("a decimal comma is accepted; anything ambiguous is refused", () => {
+  assert.equal(parseUnit("4,7k"), 4700);
+  assert.equal(parseUnit("0,92"), 0.92);
+  assert.equal(parseUnit("-1,5e3"), -1500);
+  for (const invalid of ["1,234.5", "1.234,5", "1,2,3", ","]) assert.ok(Number.isNaN(parseUnit(invalid)), invalid);
+});
+
+test("the draft is saved on change, restored exactly, and never lost when unreadable", () => {
+  const data = new Map<string, string>();
+  let writes = 0;
+  const storage = { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => { writes++; data.set(k, v); } };
+  assert.equal(readDraft(storage), null);
+  const sim = editor(Serializer.load(powerNetwork));
+  const session = () => ({ version: 1 as const, circuit: sim.commands.documentText(), view: { scale: 0.5, originX: 10, originY: -20, gridSize: 16 } });
+  const saver = new DraftSaver(storage, session);
+  assert.equal(saver.save(), true); saver.save();
+  assert.equal(writes, 1);
+  sim.elmList.pop();
+  saver.save();
+  assert.equal(writes, 2);
+  assert.deepEqual(readDraft(storage), session());
+  sim.elmList = []; // an emptied circuit is a valid draft, not a reason to bring the demo back
+  saver.save();
+  assert.equal(Serializer.loadDocument(readDraft(storage)!.circuit).elements.length, 0);
+
+  data.set("circuit-draft", JSON.stringify({ ...session(), circuit: "ResistorElm 0 0 96 0 0 -5" }));
+  assert.throws(() => readDraft(storage));
+  assert.equal(rawDraft(storage), "ResistorElm 0 0 96 0 0 -5");
+  data.set("circuit-draft", "{broken");
+  assert.throws(() => readDraft(storage));
+  assert.equal(rawDraft(storage), "{broken");
+  assert.equal(new DraftSaver({ setItem() { throw new Error("full"); } }, session).save(), false);
+});
+
+test("an error in one frame is reported and the render loop goes on", () => {
+  const sim: any = { infobarEl: { textContent: "" }, canvas: {} };
+  const ui: any = new UIManager(sim);
+  let frames = 0;
+  const previous = [globalThis.requestAnimationFrame, console.error] as const;
+  let logged = 0;
+  globalThis.requestAnimationFrame = () => ++frames;
+  console.error = () => { logged++; };
+  try {
+    ui.updateCircuit = () => { throw new Error("boom"); };
+    ui.loop(); ui.loop();
+    assert.equal(frames, 2); assert.equal(logged, 1);
+    assert.match(sim.infobarEl.textContent, /boom/);
+  } finally { [globalThis.requestAnimationFrame, console.error] = previous; }
+});

@@ -19,10 +19,13 @@ import { reserveStudyTab, closeStudyTab, deliverStudy } from "../io/StudySession
 export class CommandManager {
   private sim: Simulator;
   private undoStack: string[] = [];
+  private redoStack: string[] = [];
   private clipboard = new ElementClipboard();
   private seriesRLSettings: SeriesRLSettings | null = null;
 
   get canPaste(): boolean { return this.clipboard.hasContent; }
+  get canUndo(): boolean { return this.undoStack.length > 0; }
+  get canRedo(): boolean { return this.redoStack.length > 0; }
   get canCopy(): boolean { return this.sim.elmList.some((el) => el.selected); }
   get canMatchFrequencies(): boolean {
     return this.sim.elmList.some((el) => el.getOscillationFrequency() > 0
@@ -73,7 +76,8 @@ export class CommandManager {
       this.sim.clearCircuit();
     } else if (cmd === "export") this.exportCircuit();
     else if (cmd === "import") this.importCircuit();
-    else if (cmd === "undo") this.undo();
+    else if (cmd === "undo") this.stepHistory(this.undoStack, this.redoStack);
+    else if (cmd === "redo") this.stepHistory(this.redoStack, this.undoStack);
     else if (cmd === "zoom-in") this.zoomCenter(1.2);
     else if (cmd === "zoom-out") this.zoomCenter(1 / 1.2);
     else if (cmd === "reset-view") this.sim.resetView();
@@ -124,16 +128,21 @@ export class CommandManager {
     this.sim.zoomAt(r.width / 2, r.height / 2, factor);
   }
 
+  /** Remember the circuit as it is now, right before changing it. */
   pushUndo(): void {
     this.undoStack.push(this.documentText());
     if (this.undoStack.length > 50) this.undoStack.shift();
+    this.redoStack = [];
   }
 
-  private undo(): void {
-    const t = this.undoStack.pop();
-    if (t !== undefined) {
-      this.restoreDocument(Serializer.loadDocument(t));
-    }
+  /** Undo or redo: go to the last different state in `from`, keeping the current one in `to`. */
+  private stepHistory(from: string[], to: string[]): void {
+    const current = this.documentText();
+    let text = from.pop();
+    while (text === current) text = from.pop(); // e.g. an edit that was cancelled
+    if (text === undefined) return;
+    to.push(current);
+    this.restoreDocument(Serializer.loadDocument(text));
   }
 
   private exportCircuit(): void {
@@ -237,8 +246,8 @@ export class CommandManager {
     } else if (e.key === " ") {
       this.perform("toggle-run");
       e.preventDefault();
-    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
-      this.perform("undo");
+    } else if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === "z" || e.key.toLowerCase() === "y")) {
+      this.perform(e.key.toLowerCase() === "y" || e.shiftKey ? "redo" : "undo");
       e.preventDefault();
     } else if (e.key === "+" || e.key === "=") {
       this.perform("zoom-in");

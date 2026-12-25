@@ -32,7 +32,11 @@ class Registry {
     }
     this.byName.set(def.name, def);
     this.order.push(def.name);
-    if (def.dumpType != null) this.byDumpType.set(def.dumpType, def.name);
+    if (def.dumpType != null) {
+      const taken = this.byDumpType.get(def.dumpType);
+      if (taken) console.warn(`ElementRegistry: "${def.name}" and "${taken}" share dump type ${def.dumpType}`);
+      this.byDumpType.set(def.dumpType, def.name);
+    }
   }
 
   createByName(name: string, x: number, y: number): SimElement | null {

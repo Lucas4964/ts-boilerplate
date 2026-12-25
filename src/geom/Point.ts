@@ -14,6 +14,15 @@ export class Point {
   }
 }
 
+/** `p` turned about (cx, cy) by `quarter`: 1 = 90° clockwise on screen, -1 = 90° counter-clockwise, 2 = 180°. */
+export function rotateAround(p: Point, quarter: number, cx: number, cy: number): Point {
+  const dx = p.x - cx;
+  const dy = p.y - cy;
+  if (quarter === 1) return new Point(cx - dy, cy + dx);
+  if (quarter === -1) return new Point(cx + dy, cy - dx);
+  return new Point(cx - dx, cy - dy);
+}
+
 export class Rectangle {
   x: number;
   y: number;

@@ -15,7 +15,8 @@ interface MenuItem {
   sub?: MenuItem[];
 }
 const MENU_BAR: { label: string; items: MenuItem[] }[] = [
-  { label: "Edit", items: [{ label: "Copy", command: "copy" }, { label: "Paste", command: "paste" }] },
+  { label: "Edit", items: [{ label: "Undo (Ctrl+Z)", command: "undo" }, { label: "Redo (Ctrl+Y)", command: "redo" },
+    { label: "Copy", command: "copy" }, { label: "Paste", command: "paste" }] },
   { label: "Analysis", items: [{ label: "Create Impedance Study...", command: "analysis:impedance-study" },
     { label: "Set All Sources to f (Hz)", command: "analysis:match-frequencies" }] },
   {
@@ -262,7 +263,9 @@ export class Menus {
         e.stopPropagation();
         const isOpen = menuEl.classList.contains("open");
         menuEl.querySelectorAll<HTMLElement>("[data-command]").forEach((item) => {
-          const enabled = item.dataset.command === "copy" ? this.sim.commands.canCopy
+          const enabled = item.dataset.command === "undo" ? this.sim.commands.canUndo
+            : item.dataset.command === "redo" ? this.sim.commands.canRedo
+            : item.dataset.command === "copy" ? this.sim.commands.canCopy
             : item.dataset.command === "paste" ? this.sim.commands.canPaste
             : item.dataset.command === "analysis:match-frequencies" ? this.sim.commands.canMatchFrequencies
             : item.dataset.command === "analysis:impedance-study" ? this.sim.commands.canCreateImpedanceStudy : true;

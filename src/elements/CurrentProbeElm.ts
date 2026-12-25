@@ -17,7 +17,6 @@ export class CurrentProbeElm extends SimElement {
   private targetPost = -1;
   private preferredTarget: SimElement | null = null;
   private pendingTargetIndex = -1;
-  private dumpTargetIndex = -1;
   private preferredPost = -1;
 
   get binding(): { target: SimElement; postIndex: number } | null {
@@ -35,7 +34,7 @@ export class CurrentProbeElm extends SimElement {
 
   private clearPreference(): void {
     this.preferredTarget = null;
-    this.pendingTargetIndex = this.dumpTargetIndex = this.preferredPost = -1;
+    this.pendingTargetIndex = this.preferredPost = -1;
   }
 
   override setPosition(x: number, y: number, x2: number, y2: number): void {
@@ -51,12 +50,9 @@ export class CurrentProbeElm extends SimElement {
     super.dragHandle(which, x, y);
   }
 
-  override beforeDump(elmList: SimElement[]): void {
-    this.dumpTargetIndex = this.preferredTarget ? elmList.indexOf(this.preferredTarget) : this.pendingTargetIndex;
-  }
+  /** Not yet resolved links only; the serializer adds the others (see getPreferredAttributes). */
   override getDumpAttributes(): number[] {
-    const index = this.pendingTargetIndex >= 0 ? this.pendingTargetIndex : this.dumpTargetIndex;
-    return index >= 0 ? [index, this.preferredPost] : [];
+    return this.pendingTargetIndex >= 0 ? [this.pendingTargetIndex, this.preferredPost] : [];
   }
   override applyDumpAttributes(a: number[]): void {
     this.clearPreference();

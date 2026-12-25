@@ -69,6 +69,7 @@ export class MouseManager {
   private movingElement: SimElement | null = null;
   private movingGroup = false; // true when dragging a rubber-band multi-selection
   private movingHandle: { el: SimElement; which: number } | null = null;
+  private dragUndoPending = false; // the undo step is saved when the drag first changes something
   private panning = false;
   private lastGX = 0;
   private lastGY = 0;
@@ -199,7 +200,7 @@ export class MouseManager {
     if (hit && hit.selected && this.countSelected() > 1) {
       // Clicking on an already-selected element in a multi-selection: preserve
       // the whole group and set up a group drag (don't clear selection).
-      this.sim.commands.pushUndo();
+      this.dragUndoPending = true;
       this.movingElement = hit;
       this.movingGroup = true;
       this.lastGX = gx;
@@ -208,7 +209,7 @@ export class MouseManager {
       this.sim.clearSelection();
       if (hit) {
         hit.selected = true;
-        this.sim.commands.pushUndo();
+        this.dragUndoPending = true;
         const handle = hit.nearestHandle(w.x, w.y, HANDLE_HIT_PX / this.sim.scale);
         if (handle >= 0) {
           this.movingHandle = { el: hit, which: handle }; // resize (expand/compress)
@@ -299,8 +300,15 @@ export class MouseManager {
       this.draggingNew.drag(gx, gy);
       this.sim.needAnalyze();
     } else if (this.movingHandle) {
-      this.movingHandle.el.dragHandle(this.movingHandle.which, gx, gy);
-      this.sim.needAnalyze();
+      // Only once the pointer reaches another grid point: a click with a slight
+      // tremor near an end must not resize the element.
+      if (gx !== this.lastGX || gy !== this.lastGY) {
+        this.saveDragUndo();
+        this.movingHandle.el.dragHandle(this.movingHandle.which, gx, gy);
+        this.lastGX = gx;
+        this.lastGY = gy;
+        this.sim.needAnalyze();
+      }
     } else if (!this.movingElement) {
       // Falstad-style hover: the element under the cursor is highlighted so
       // the user sees what the next click will act on (also previews the
@@ -315,6 +323,7 @@ export class MouseManager {
       const dx = gx - this.lastGX;
       const dy = gy - this.lastGY;
       if (dx !== 0 || dy !== 0) {
+        this.saveDragUndo();
         if (this.movingGroup) {
           for (const el of this.sim.elmList) {
             if (el.selected) el.move(dx, dy);
@@ -327,6 +336,11 @@ export class MouseManager {
         this.sim.needAnalyze();
       }
     }
+  }
+
+  private saveDragUndo(): void {
+    if (this.dragUndoPending) this.sim.commands.pushUndo();
+    this.dragUndoPending = false;
   }
 
   private onUp(e: PointerEvent): void {

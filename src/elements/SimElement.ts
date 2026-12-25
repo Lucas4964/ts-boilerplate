@@ -1,5 +1,5 @@
 import { Graphics } from "../ui/Graphics";
-import { Point, Rectangle, distanceSq } from "../geom/Point";
+import { Point, Rectangle, distanceSq, rotateAround } from "../geom/Point";
 import { EditInfo } from "./EditInfo";
 import { getUnitText, formatPolar } from "../util/format";
 import { Complex } from "../core/Complex";
@@ -245,10 +245,6 @@ export abstract class SimElement {
     return null;
   }
 
-  /** Hook called by the serializer right before dump(), with the full list —
-   *  lets an element persist a reference to another as a list index. */
-  beforeDump(_elmList: SimElement[]): void {}
-
   /** Phasor counterpart of setCurrent: receives a solved branch-current phasor
    *  for voltage source `vs`. Multi-source elements (transformer) override it. */
   setCurrentPhasor(_vs: number, c: Complex): void {
@@ -372,25 +368,23 @@ export abstract class SimElement {
    * override this to also advance an orientation state.
    */
   rotate(quarter: number, cx: number, cy: number, snap: (v: number) => number): void {
-    const r = (px: number, py: number): { x: number; y: number } => {
-      const dx = px - cx;
-      const dy = py - cy;
-      let nx: number, ny: number;
-      if (quarter === 1) {
-        nx = -dy;
-        ny = dx;
-      } else if (quarter === -1) {
-        nx = dy;
-        ny = -dx;
-      } else {
-        nx = -dx;
-        ny = -dy;
-      }
-      return { x: snap(cx + nx), y: snap(cy + ny) };
-    };
-    const p1 = r(this.x, this.y);
-    const p2 = r(this.x2, this.y2);
-    this.setPosition(p1.x, p1.y, p2.x, p2.y);
+    const p1 = rotateAround(new Point(this.x, this.y), quarter, cx, cy);
+    const p2 = rotateAround(new Point(this.x2, this.y2), quarter, cx, cy);
+    this.setPosition(snap(p1.x), snap(p1.y), snap(p2.x), snap(p2.y));
+  }
+
+  /**
+   * rotate() for box-shaped parts, which keep an upright footprint plus an
+   * orientation: `turn` advances the orientation, then the box slides so that
+   * post 0 lands exactly where a wire ending on it lands. Placing the box by its
+   * centre instead would round differently from the wires and break connections.
+   */
+  protected rotateBox(quarter: number, cx: number, cy: number, snap: (v: number) => number, turn: () => void): void {
+    const target = rotateAround(this.getPost(0), quarter, cx, cy);
+    turn();
+    this.setPoints();
+    const post = this.getPost(0);
+    this.move(snap(target.x) - post.x, snap(target.y) - post.y);
   }
 
   /**

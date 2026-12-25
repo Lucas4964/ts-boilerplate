@@ -1,6 +1,8 @@
 import type { SimElement, PowerControl } from "../elements/SimElement";
 import { luFactor, luSolve } from "./matrix/Lu";
 import { Complex } from "./Complex";
+import { findBadConnections } from "./badConnections";
+import type { Point } from "../geom/Point";
 import { luFactorComplex, luSolveComplex } from "./matrix/LuComplex";
 
 export type AnalysisMode = "transient" | "phasor";
@@ -87,6 +89,7 @@ export class SimulationManager {
       this.voltageSourceCount = 0;
       this.matrixSize = 0;
       this.needsStamp = false;
+      this.badConnections = [];
       return;
     }
 
@@ -196,7 +199,11 @@ export class SimulationManager {
     // 4. Let measurement elements (re)bind to what they measure now that posts
     //    and node assignments are settled (e.g. a current probe to a terminal).
     for (const ce of elmList) ce.bindMeasurement(elmList);
+    this.badConnections = findBadConnections(elmList);
   }
+
+  /** Terminals that touch another element without connecting to it (drawn in red). */
+  badConnections: Point[] = [];
 
   /** False when no ground symbol exists (an arbitrary node is then the 0 V reference). */
   hasGround = true;
