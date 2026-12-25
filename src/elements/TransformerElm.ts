@@ -6,6 +6,9 @@ import { registerElement } from "./ElementRegistry";
 import { getUnitText, formatPolar, formatNumber } from "../util/format";
 import { Complex } from "../core/Complex";
 import type { SimulationManager } from "../core/SimulationManager";
+import { NAMEPLATE_FIELDS, dumpNameplate, loadNameplate, nameplateInfo, nameplateLabels, nameplateProblem, windingsFromNameplate }
+  from "../util/transformerNameplate";
+import type { CoupledWindings, Nameplate } from "../util/transformerNameplate";
 
 const GRID = 16; // mirror Simulator.gridSize; keeps rotated posts grid-aligned
 // Coil body length, mirroring InductorElm's calcLeads(32): the windings are drawn
@@ -17,20 +20,25 @@ const COIL_BODY = 32;
 // (ngspice mut/ind): the *branch-current* (impedance) formulation. Each winding
 // adds a current unknown (reusing the engine's voltage-source rows) and a branch
 // equation:
-//   transient:  V(p)−V(n) = req·I + reqM·I_other + veq      (trapezoidal companion)
-//   phasor:     V(p)−V(n) = jωL·I + jωM·I_other
+//   transient:  V(p)−V(n) = (R + req)·I + reqM·I_other + veq   (trapezoidal companion)
+//   phasor:     V(p)−V(n) = (R + jωL)·I + jωM·I_other
 // with M = k·√(L1·L2). Unlike a Norton/admittance form, this never inverts [L],
 // so it stays well-conditioned up to ideal coupling (k→1).
 //
 // Posts: 0 = primary top, 1 = primary bottom, 2 = secondary top, 3 = secondary bottom.
-// L1 = inductance, L2 = inductance/ratio², so `ratio` is the turns ratio N1/N2.
+// L1 = inductance, L2 = inductance/ratio², so `ratio` is the turns ratio N1/N2 and
+// R = 0; or everything comes from the nameplate data (see transformerNameplate.ts).
 export class TransformerElm extends SimElement {
   inductance = 4; // primary inductance L1 (H)
   ratio = 1; // primary / secondary turns (N1:N2)
   couplingCoef = 0.999;
+  byNameplate = false; // false: the three values above; true: the nameplate below
+  nameplate: Nameplate = { power: 25e3, primaryVoltage: 13800, secondaryVoltage: 220, impedance: 2.5, xr: 1.5, noLoadCurrent: 2.5, frequency: 60 };
   orientation = 0; // 0..3 = 0/90/180/270° (see rotate); canonical box is horizontal
 
-  // transient companion resistances (set in stamp) + history sources
+  // winding resistances and transient companion resistances (set in stamp) + history sources
+  private r1 = 0;
+  private r2 = 0;
   private req1 = 0;
   private req2 = 0;
   private reqM = 0;
@@ -72,12 +80,13 @@ export class TransformerElm extends SimElement {
     return [[this.nodes[0], this.nodes[1]], [this.nodes[2], this.nodes[3]]];
   }
 
-  /** Effective L1, L2, M from the editable (inductance, ratio, coupling). */
-  private inductances(): { l1: number; l2: number; m: number } {
+  /** Winding parameters from the nameplate or from the editable (inductance, ratio, coupling). */
+  private windings(): CoupledWindings {
+    if (this.byNameplate) return windingsFromNameplate(this.nameplate);
     const l1 = this.inductance;
     const l2 = this.inductance / (this.ratio * this.ratio);
     const m = this.couplingCoef * Math.sqrt(l1 * l2);
-    return { l1, l2, m };
+    return { l1, l2, m, r1: 0, r2: 0 };
   }
 
   /** Dropped with a plain click, the box should be a compact upright transformer:
@@ -143,15 +152,17 @@ export class TransformerElm extends SimElement {
   // --- transient (branch-current companion) ---------------------------------
 
   override stamp(sim: SimulationManager): void {
-    const { l1, l2, m } = this.inductances();
+    const { l1, l2, m, r1, r2 } = this.windings();
     const k = 2 / sim.timeStep; // trapezoidal: req = 2L/dt
+    this.r1 = r1;
+    this.r2 = r2;
     this.req1 = k * l1;
     this.req2 = k * l2;
     this.reqM = k * m;
     const vn1 = sim.nodeCount + this.voltSource;
     const vn2 = vn1 + 1;
-    this.stampBranch(sim, this.nodes[0], this.nodes[1], vn1, vn2, this.req1, this.reqM);
-    this.stampBranch(sim, this.nodes[2], this.nodes[3], vn2, vn1, this.req2, this.reqM);
+    this.stampBranch(sim, this.nodes[0], this.nodes[1], vn1, vn2, r1 + this.req1, this.reqM);
+    this.stampBranch(sim, this.nodes[2], this.nodes[3], vn2, vn1, r2 + this.req2, this.reqM);
   }
 
   /** Stamp one winding's KCL + branch equation (constant part) into row `vn`:
@@ -174,12 +185,12 @@ export class TransformerElm extends SimElement {
   }
 
   override startIteration(euler: boolean): void {
-    // trapezoidal history: veq = −(req·i_prev + reqM·i_other_prev + v_prev);
-    // a backward-Euler restart step has no v_prev term
-    const v1p = euler ? 0 : this.volts[0] - this.volts[1];
-    const v2p = euler ? 0 : this.volts[2] - this.volts[3];
+    // trapezoidal history: veq = −(req·i_prev + reqM·i_other_prev + vL_prev), where
+    // vL = v − R·i is the inductive part alone; a backward-Euler restart step has no vL term
     const i1p = this.currents[0];
     const i2p = this.currents[1];
+    const v1p = euler ? 0 : this.volts[0] - this.volts[1] - this.r1 * i1p;
+    const v2p = euler ? 0 : this.volts[2] - this.volts[3] - this.r2 * i2p;
     this.veq1 = -(this.req1 * i1p + this.reqM * i2p + v1p);
     this.veq2 = -(this.reqM * i1p + this.req2 * i2p + v2p);
   }
@@ -211,12 +222,12 @@ export class TransformerElm extends SimElement {
   // --- phasor (branch-current, complex impedance) ---------------------------
 
   override stampPhasor(sim: SimulationManager, omega: number): void {
-    const { l1, l2, m } = this.inductances();
+    const { l1, l2, m, r1, r2 } = this.windings();
     const vn1 = sim.nodeCount + this.voltSource;
     const vn2 = vn1 + 1;
-    // Z = jωL  ->  the branch entry is −jωL (so V = jωL·I).
-    this.stampBranchC(sim, this.nodes[0], this.nodes[1], vn1, vn2, omega * l1, omega * m);
-    this.stampBranchC(sim, this.nodes[2], this.nodes[3], vn2, vn1, omega * l2, omega * m);
+    // Z = R + jωL  ->  the branch entry is −Z (so V = Z·I).
+    this.stampBranchC(sim, this.nodes[0], this.nodes[1], vn1, vn2, new Complex(r1, omega * l1), omega * m);
+    this.stampBranchC(sim, this.nodes[2], this.nodes[3], vn2, vn1, new Complex(r2, omega * l2), omega * m);
   }
 
   private stampBranchC(
@@ -225,14 +236,14 @@ export class TransformerElm extends SimElement {
     n: number,
     vn: number,
     vnOther: number,
-    xSelf: number,
+    zSelf: Complex,
     xMut: number,
   ): void {
     sim.stampMatrixC(p, vn, Complex.ONE);
     sim.stampMatrixC(n, vn, Complex.ONE.neg());
     sim.stampMatrixC(vn, p, Complex.ONE);
     sim.stampMatrixC(vn, n, Complex.ONE.neg());
-    sim.stampMatrixC(vn, vn, new Complex(0, -xSelf)); // −jωL
+    sim.stampMatrixC(vn, vn, zSelf.neg()); // −(R + jωL)
     sim.stampMatrixC(vn, vnOther, new Complex(0, -xMut)); // −jωM
   }
 
@@ -351,57 +362,101 @@ export class TransformerElm extends SimElement {
     this.drawRefStar(g, Math.round(p[0].x + ux * 8 + px * 7), Math.round(p[0].y + uy * 8 + py * 7));
     this.drawRefStar(g, Math.round(p[2].x + ux * 8 - px * 7), Math.round(p[2].y + uy * 8 - py * 7));
     this.drawPosts(g); // real (rotated) post markers, in world space
+    if (this.byNameplate) this.drawLabel(g, nameplateLabels(this.nameplate).join(" "));
+  }
+
+  /** Label always horizontal and BELOW the symbol (never over the coils), centred
+   *  on the bounding box regardless of orientation. */
+  protected drawLabel(g: Graphics, label: string): void {
+    const bb = this.boundingBox;
+    g.setColor(SimElement.valueColor);
+    g.setFontSize(SimElement.valueFontSize);
+    g.drawString(label, bb.x + bb.width / 2 - g.measureWidth(label) / 2, bb.y + bb.height + SimElement.valueFontSize);
   }
 
   // --- editing / info -------------------------------------------------------
 
   override getEditInfo(n: number): EditInfo | null {
-    if (n === 0) return new EditInfo("Primary Inductance (H)", this.inductance);
-    if (n === 1) return EditInfo.precise("Turns Ratio (N1:N2)", this.ratio);
-    if (n === 2) return EditInfo.precise("Coupling Coefficient", this.couplingCoef);
+    if (n === 0) return EditInfo.choice("Specify By", ["Inductance and coupling", "Nameplate data"], this.byNameplate ? 1 : 0);
+    if (this.byNameplate) {
+      const field = NAMEPLATE_FIELDS[n - 1];
+      return field ? EditInfo.precise(field.label, this.nameplate[field.key]) : null;
+    }
+    if (n === 1) return new EditInfo("Primary Inductance (H)", this.inductance);
+    if (n === 2) return EditInfo.precise("Turns Ratio (N1:N2)", this.ratio);
+    if (n === 3) return EditInfo.precise("Coupling Coefficient", this.couplingCoef);
     return null;
   }
   override validateEditValue(n: number, value: number): string | null {
+    if (this.byNameplate) return NAMEPLATE_FIELDS[n - 1] ? nameplateProblem(NAMEPLATE_FIELDS[n - 1].key, value) : null;
     // Coupling up to 1 is allowed — the branch-current form handles ideal
     // coupling (no det = L1L2−M² in a denominator).
-    if (n === 2 && value > 1) return "Coupling must be greater than 0 and at most 1.";
+    if (n === 3 && value > 1) return "Coupling must be greater than 0 and at most 1.";
     return SimElement.positiveProblem(value);
   }
   override setEditValue(n: number, value: number): void {
     if (this.validateEditValue(n, value)) return;
-    if (n === 0) this.inductance = value;
-    else if (n === 1) this.ratio = value;
-    else if (n === 2) this.couplingCoef = value;
+    if (this.byNameplate) {
+      if (NAMEPLATE_FIELDS[n - 1]) this.nameplate[NAMEPLATE_FIELDS[n - 1].key] = value;
+    } else if (n === 1) this.inductance = value;
+    else if (n === 2) this.ratio = value;
+    else if (n === 3) this.couplingCoef = value;
+  }
+  override setEditChoice(n: number, choiceIndex: number): void {
+    if (n === 0) this.byNameplate = choiceIndex === 1;
+  }
+  override captureEditState(): () => void {
+    const attributes = this.getDumpAttributes();
+    const nameplate = { ...this.nameplate };
+    return () => {
+      this.applyDumpAttributes(attributes);
+      this.nameplate = nameplate;
+    };
   }
 
   override getDumpAttributes(): number[] {
-    return [this.inductance, this.ratio, this.couplingCoef, this.orientation];
+    return [this.inductance, this.ratio, this.couplingCoef, this.orientation, ...(this.byNameplate ? dumpNameplate(this.nameplate) : [])];
   }
   override applyDumpAttributes(a: number[]): void {
     if (a.length > 0) this.inductance = a[0];
     if (a.length > 1) this.ratio = a[1];
     if (a.length > 2) this.couplingCoef = a[2];
     if (a.length > 3) this.orientation = ((a[3] % 4) + 4) % 4;
+    const nameplate = loadNameplate(a.slice(4));
+    this.byNameplate = nameplate !== null;
+    if (nameplate) this.nameplate = nameplate;
+  }
+
+  /** Title and defining data, whichever way the transformer is specified. */
+  private describe(): string[] {
+    if (this.byNameplate) return ["Transformer " + nameplateLabels(this.nameplate).join(" "), nameplateInfo(this.nameplate)];
+    return ["Transformer", "L1 = " + getUnitText(this.inductance, "H") + "   n = " + formatNumber(this.ratio)];
+  }
+
+  /** Largest winding current over its rated value, or null without nameplate data. */
+  getLoading(): number | null {
+    if (!this.byNameplate) return null;
+    const p = this.nameplate;
+    return Math.max(this.currentPhasor.abs() * p.primaryVoltage, this.currentPhasor2.abs() * p.secondaryVoltage) / p.power;
   }
 
   override getInfo(): string[] {
     return [
-      "Transformer",
-      "L1 = " + getUnitText(this.inductance, "H"),
-      "n = " + formatNumber(this.ratio),
+      ...this.describe(),
       "I1 = " + getUnitText(this.currents[0], "A"),
       "I2 = " + getUnitText(this.currents[1], "A"),
     ];
   }
 
   override getInfoPhasor(): string[] {
+    const loading = this.getLoading();
     return [
-      "Transformer",
-      "n = " + formatNumber(this.ratio),
+      ...this.describe(),
       "I1 = " + formatPolar(this.currentPhasor, "A"),
       "I2 = " + formatPolar(this.currentPhasor2, "A"),
       "V1 = " + formatPolar(this.voltsPhasor[0].sub(this.voltsPhasor[1]), "V"),
       "V2 = " + formatPolar(this.voltsPhasor[2].sub(this.voltsPhasor[3]), "V"),
+      ...(loading === null ? [] : ["Loading = " + formatNumber(loading * 100) + " % of rated current"]),
     ];
   }
 }

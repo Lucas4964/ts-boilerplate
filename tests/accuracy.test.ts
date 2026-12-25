@@ -204,8 +204,8 @@ test("wire, ground and dead DC source panels show the solved values", () => {
 
 test("invalid values are refused with a message, and zero gain is accepted", () => {
   const cases: [string, number, number][] = [["ResistorElm", 0, 0], ["ResistorElm", 0, -5], ["InductorElm", 0, 0],
-    ["CapacitorElm", 0, -1], ["TransformerElm", 2, 1.5], ["TransformerElm", 1, 0], ["IdealTransformerElm", 1, 0],
-    ["ThreePhaseTransformerElm", 1, 0], ["ACVoltageElm", 1, 0], ["ACCurrentElm", 1, -60]];
+    ["CapacitorElm", 0, -1], ["TransformerElm", 3, 1.5], ["TransformerElm", 2, 0], ["IdealTransformerElm", 1, 0],
+    ["ThreePhaseTransformerElm", 2, 0], ["ACVoltageElm", 1, 0], ["ACCurrentElm", 1, -60]];
   for (const [type, field, value] of cases) {
     const el = make(type, 0, 0, 96, 96);
     const before = el.dump();
@@ -275,7 +275,7 @@ test("without a ground, a probe is never chosen as the voltage reference", () =>
 });
 
 test("all vector groups keep ratio, clock number and power balance under unbalanced load", () => {
-  const expected: [number, number][] = [[1, 0], [Math.sqrt(3), 30], [Math.sqrt(3), -30], [1 / Math.sqrt(3), 30], [1, 0]];
+  const expected: [number, number][] = [[1, 0], [Math.sqrt(3), 30], [Math.sqrt(3), -30], [1 / Math.sqrt(3), 30], [1, 0], [1 / Math.sqrt(3), -30]];
   expected.forEach(([ratio, degrees], group) => {
     const block = make("ThreePhaseTransformerElm", 320, 0, 480, 192, { vectorGroupIndex: group, couplingCoef: 0.9999999 }) as unknown as ThreePhaseTransformerElm;
     const sources: AnyElm[] = [], loads: AnyElm[] = [], elements: SimElement[] = [block];
@@ -286,10 +286,9 @@ test("all vector groups keep ratio, clock number and power balance under unbalan
       elements.push(sources[i], ground(p.x - 160, p.y), loads[i], ground(s.x + 160, s.y));
     }
     assert.equal(phasor(elements).stopMessage, null);
-    if (block.getEditInfo(0)!.choices![group][1] === "y") {
-      const v = block.voltsPhasor[3];
-      near(v.abs(), 220 * ratio, 1e-3); assert.ok(Math.abs(v.arg() * 180 / Math.PI - degrees) < 0.05);
-    }
+    // Line voltage: also defined on a Δ side, whose phase voltages the loads decide.
+    const v = block.voltsPhasor[3].sub(block.voltsPhasor[4]).div(sources[0].getVoltageDiffPhasor().sub(sources[1].getVoltageDiffPhasor()));
+    near(v.abs(), ratio, 1e-3); assert.ok(Math.abs(v.arg() * 180 / Math.PI - degrees) < 0.05, "clock " + group);
     const delivered = sources.reduce((s, e) => s + e.getPowerPhasor().re, 0), used = loads.reduce((s, e) => s + e.getPowerPhasor().re, 0);
     near(delivered, used, 1e-5, "power balance " + group);
   });

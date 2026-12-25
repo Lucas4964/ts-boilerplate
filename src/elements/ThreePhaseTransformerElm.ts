@@ -6,6 +6,9 @@ import { registerElement } from "./ElementRegistry";
 import { getShortUnitText, formatNumber } from "../util/format";
 import { Complex } from "../core/Complex";
 import type { SimulationManager } from "../core/SimulationManager";
+import { NAMEPLATE_FIELDS, dumpNameplate, loadNameplate, nameplateInfo, nameplateLabels, nameplateProblem, windingsFromNameplate }
+  from "../util/transformerNameplate";
+import type { CoupledWindings, Nameplate } from "../util/transformerNameplate";
 
 // Three-phase transformer as a SINGLE 6-terminal block (3 primary + 3 secondary
 // line terminals). The winding topology (Δ/Y, grounding) and the vector group
@@ -44,6 +47,7 @@ const GROUPS: VectorGroup[] = [
   { name: "Dy1", prim: "D-", sec: "Y", clock: 1 },
   { name: "Yd11", prim: "Y", sec: "D-", clock: 11 },
   { name: "Dd0", prim: "D+", sec: "D+", clock: 0 },
+  { name: "Yd1", prim: "Y", sec: "D+", clock: 1 }, // last: saved files store the index
 ];
 const GRID = 16; // mirror Simulator.gridSize; keeps rotated posts grid-aligned
 
@@ -51,6 +55,8 @@ export class ThreePhaseTransformerElm extends SimElement {
   inductance = 4; // primary winding self-inductance L1 per phase (H, magnetizing)
   ratio = 1; // winding turns ratio N1:N2 per phase (same as the 1φ TransformerElm)
   couplingCoef = 0.999;
+  byNameplate = false; // false: the three values above; true: the nameplate below (line voltages)
+  nameplate: Nameplate = { power: 75e3, primaryVoltage: 13800, secondaryVoltage: 220, impedance: 3.5, xr: 1.5, noLoadCurrent: 2.7, frequency: 60 };
   vectorGroupIndex = 0; // default Yy0
   orientation = 0; // 0..3 = 0/90/180/270° (see rotate); canonical box is horizontal
   // Neutral grounding per Y side (no effect on a Δ side). Default grounded — the
@@ -60,6 +66,8 @@ export class ThreePhaseTransformerElm extends SimElement {
   secNeutralGrounded = true;
 
   // transient companion: per-winding history sources + solved branch currents
+  private rP = 0; // winding resistances
+  private rS = 0;
   private reqP = 0;
   private reqS = 0;
   private reqM = 0;
@@ -127,12 +135,22 @@ export class ThreePhaseTransformerElm extends SimElement {
   private windingRatio(): number {
     return 1 / this.ratio; // Ns/Np
   }
-  private inductances(): { l1: number; l2: number; m: number } {
+  private windings(): CoupledWindings {
+    if (this.byNameplate) {
+      // One phase of the bank: a third of the power at each winding's own voltage.
+      const p = this.nameplate;
+      return windingsFromNameplate({
+        ...p,
+        power: p.power / 3,
+        primaryVoltage: this.group().prim === "Y" ? p.primaryVoltage / Math.sqrt(3) : p.primaryVoltage,
+        secondaryVoltage: this.group().sec === "Y" ? p.secondaryVoltage / Math.sqrt(3) : p.secondaryVoltage,
+      });
+    }
     const l1 = this.inductance;
     const ru = this.windingRatio();
     const l2 = l1 * ru * ru;
     const m = this.couplingCoef * Math.sqrt(l1 * l2);
-    return { l1, l2, m };
+    return { l1, l2, m, r1: 0, r2: 0 };
   }
 
   /** Local node index of phase `i`'s line terminal on `side` (0 = primary). */
@@ -226,8 +244,10 @@ export class ThreePhaseTransformerElm extends SimElement {
   // --- transient (branch-current companion) ---------------------------------
 
   override stamp(sim: SimulationManager): void {
-    const { l1, l2, m } = this.inductances();
+    const { l1, l2, m, r1, r2 } = this.windings();
     const k = 2 / sim.timeStep; // trapezoidal: req = 2L/dt
+    this.rP = r1;
+    this.rS = r2;
     this.reqP = k * l1;
     this.reqS = k * l2;
     this.reqM = k * m;
@@ -236,8 +256,8 @@ export class ThreePhaseTransformerElm extends SimElement {
       const vnS = vnP + 1;
       const wp = this.windingLocal(0, i);
       const ws = this.windingLocal(1, i);
-      this.stampBranch(sim, this.cnode(wp.p), this.cnode(wp.n), vnP, vnS, this.reqP, this.reqM);
-      this.stampBranch(sim, this.cnode(ws.p), this.cnode(ws.n), vnS, vnP, this.reqS, this.reqM);
+      this.stampBranch(sim, this.cnode(wp.p), this.cnode(wp.n), vnP, vnS, r1 + this.reqP, this.reqM);
+      this.stampBranch(sim, this.cnode(ws.p), this.cnode(ws.n), vnS, vnP, r2 + this.reqS, this.reqM);
     }
   }
 
@@ -262,10 +282,11 @@ export class ThreePhaseTransformerElm extends SimElement {
     for (let i = 0; i < 3; i++) {
       const wp = this.windingLocal(0, i);
       const ws = this.windingLocal(1, i);
-      const v1p = euler ? 0 : this.lvolt(wp.p) - this.lvolt(wp.n);
-      const v2p = euler ? 0 : this.lvolt(ws.p) - this.lvolt(ws.n);
       const i1p = this.currents[2 * i];
       const i2p = this.currents[2 * i + 1];
+      // inductive part of the previous voltage only: v − R·i
+      const v1p = euler ? 0 : this.lvolt(wp.p) - this.lvolt(wp.n) - this.rP * i1p;
+      const v2p = euler ? 0 : this.lvolt(ws.p) - this.lvolt(ws.n) - this.rS * i2p;
       this.veq[2 * i] = -(this.reqP * i1p + this.reqM * i2p + v1p);
       this.veq[2 * i + 1] = -(this.reqM * i1p + this.reqS * i2p + v2p);
     }
@@ -326,14 +347,14 @@ export class ThreePhaseTransformerElm extends SimElement {
   // --- phasor (branch-current, complex impedance) ---------------------------
 
   override stampPhasor(sim: SimulationManager, omega: number): void {
-    const { l1, l2, m } = this.inductances();
+    const { l1, l2, m, r1, r2 } = this.windings();
     for (let i = 0; i < 3; i++) {
       const vnP = sim.nodeCount + this.voltSource + 2 * i;
       const vnS = vnP + 1;
       const wp = this.windingLocal(0, i);
       const ws = this.windingLocal(1, i);
-      this.stampBranchC(sim, this.cnode(wp.p), this.cnode(wp.n), vnP, vnS, omega * l1, omega * m);
-      this.stampBranchC(sim, this.cnode(ws.p), this.cnode(ws.n), vnS, vnP, omega * l2, omega * m);
+      this.stampBranchC(sim, this.cnode(wp.p), this.cnode(wp.n), vnP, vnS, new Complex(r1, omega * l1), omega * m);
+      this.stampBranchC(sim, this.cnode(ws.p), this.cnode(ws.n), vnS, vnP, new Complex(r2, omega * l2), omega * m);
     }
   }
 
@@ -343,14 +364,14 @@ export class ThreePhaseTransformerElm extends SimElement {
     n: number,
     vn: number,
     vnOther: number,
-    xSelf: number,
+    zSelf: Complex,
     xMut: number,
   ): void {
     sim.stampMatrixC(p, vn, Complex.ONE);
     sim.stampMatrixC(n, vn, Complex.ONE.neg());
     sim.stampMatrixC(vn, p, Complex.ONE);
     sim.stampMatrixC(vn, n, Complex.ONE.neg());
-    sim.stampMatrixC(vn, vn, new Complex(0, -xSelf)); // −jωL
+    sim.stampMatrixC(vn, vn, zSelf.neg()); // −(R + jωL)
     sim.stampMatrixC(vn, vnOther, new Complex(0, -xMut)); // −jωM
   }
 
@@ -428,8 +449,8 @@ export class ThreePhaseTransformerElm extends SimElement {
     const name = this.displayName();
     g.drawString(name, center.x - g.measureWidth(name) / 2, center.y - 2);
     g.setFontSize(10);
-    const rt = "n=" + formatNumber(this.ratio);
-    g.drawString(rt, center.x - g.measureWidth(rt) / 2, center.y + 12);
+    const values = this.byNameplate ? nameplateLabels(this.nameplate) : ["n=" + formatNumber(this.ratio)];
+    values.forEach((text, i) => g.drawString(text, center.x - g.measureWidth(text) / 2, center.y + 12 + 12 * i));
   }
 
   // --- editing / info -------------------------------------------------------
@@ -437,16 +458,22 @@ export class ThreePhaseTransformerElm extends SimElement {
   // Dialog fields, in order. The neutral toggles appear only for Y sides, so the
   // layout is dynamic (kept contiguous — the dialog stops at the first null).
   private editFields(): string[] {
-    const f = ["group", "ratio", "inductance", "coupling"];
+    const f = ["group", "spec", ...(this.byNameplate ? NAMEPLATE_FIELDS.map(({ key }) => key) : ["ratio", "inductance", "coupling"])];
     if (this.group().prim === "Y") f.push("primN");
     if (this.group().sec === "Y") f.push("secN");
     return f;
   }
 
   override getEditInfo(n: number): EditInfo | null {
+    const plate = this.nameplateField(n);
+    if (plate) {
+      return EditInfo.precise(plate.label.replace("Voltage (V RMS)", "Line Voltage (V RMS)"), this.nameplate[plate.key]);
+    }
     switch (this.editFields()[n]) {
       case "group":
         return EditInfo.choice("Vector group", GROUPS.map((x) => x.name), this.vectorGroupIndex);
+      case "spec":
+        return EditInfo.choice("Specify By", ["Inductance and coupling", "Nameplate data"], this.byNameplate ? 1 : 0);
       case "ratio":
         return EditInfo.precise("Turns Ratio (N1:N2)", this.ratio);
       case "inductance":
@@ -461,22 +488,39 @@ export class ThreePhaseTransformerElm extends SimElement {
         return null;
     }
   }
+  private nameplateField(n: number): { key: keyof Nameplate; label: string } | undefined {
+    return this.byNameplate ? NAMEPLATE_FIELDS.find(({ key }) => key === this.editFields()[n]) : undefined;
+  }
   override validateEditValue(n: number, value: number): string | null {
+    const plate = this.nameplateField(n);
+    if (plate) return nameplateProblem(plate.key, value);
     if (this.editFields()[n] === "coupling" && value > 1) return "Coupling must be greater than 0 and at most 1.";
     return SimElement.positiveProblem(value);
   }
   override setEditValue(n: number, value: number): void {
     if (this.validateEditValue(n, value)) return;
+    const plate = this.nameplateField(n);
     const f = this.editFields()[n];
-    if (f === "ratio") this.ratio = value;
+    if (plate) this.nameplate[plate.key] = value;
+    else if (f === "ratio") this.ratio = value;
     else if (f === "inductance") this.inductance = value;
     else if (f === "coupling") this.couplingCoef = value;
   }
   override setEditChoice(n: number, choiceIndex: number): void {
     const f = this.editFields()[n];
     if (f === "group" && choiceIndex >= 0 && choiceIndex < GROUPS.length) this.vectorGroupIndex = choiceIndex;
+    else if (f === "spec") this.byNameplate = choiceIndex === 1;
     else if (f === "primN") this.primNeutralGrounded = choiceIndex === 0;
     else if (f === "secN") this.secNeutralGrounded = choiceIndex === 0;
+  }
+  // The field list depends on the group, so a cancelled edit restores everything at once.
+  override captureEditState(): () => void {
+    const attributes = this.getDumpAttributes();
+    const nameplate = { ...this.nameplate };
+    return () => {
+      this.applyDumpAttributes(attributes);
+      this.nameplate = nameplate;
+    };
   }
 
   override getDumpAttributes(): number[] {
@@ -488,6 +532,7 @@ export class ThreePhaseTransformerElm extends SimElement {
       this.primNeutralGrounded ? 1 : 0,
       this.secNeutralGrounded ? 1 : 0,
       this.orientation,
+      ...(this.byNameplate ? dumpNameplate(this.nameplate) : []),
     ];
   }
   override applyDumpAttributes(a: number[]): void {
@@ -498,6 +543,22 @@ export class ThreePhaseTransformerElm extends SimElement {
     if (a.length > 4) this.primNeutralGrounded = a[4] !== 0;
     if (a.length > 5) this.secNeutralGrounded = a[5] !== 0;
     if (a.length > 6) this.orientation = ((Math.round(a[6]) % 4) + 4) % 4;
+    const nameplate = loadNameplate(a.slice(7));
+    this.byNameplate = nameplate !== null;
+    if (nameplate) this.nameplate = nameplate;
+  }
+
+  /** Largest line current over its rated value, or null without nameplate data. */
+  getLoading(): number | null {
+    if (!this.byNameplate) return null;
+    const p = this.nameplate;
+    const load = [0, 1, 2, 3, 4, 5].map((t) => this.lineCurrentPhasor(t).abs() * (t < 3 ? p.primaryVoltage : p.secondaryVoltage));
+    return (Math.max(...load) * Math.sqrt(3)) / p.power;
+  }
+  private describe(): string[] {
+    const title = "3φ Transformer (" + this.displayName() + ")  ";
+    return this.byNameplate ? [title + nameplateLabels(this.nameplate).join(" "), nameplateInfo(this.nameplate)]
+      : [title + "n=" + formatNumber(this.ratio)];
   }
 
   // --- info panel: every phase, grouped by side ------------------------------
@@ -523,7 +584,7 @@ export class ThreePhaseTransformerElm extends SimElement {
     const v = (i: number): string => this.fmt(this.volts[i]);
     const a = (i: number): string => this.fmt(this.lineCurrent(i));
     return [
-      "3φ Transformer (" + this.displayName() + ")  n=" + formatNumber(this.ratio),
+      ...this.describe(),
       this.phaseRow("Vp", [v(0), v(1), v(2)]),
       this.phaseRow("Vs", [v(3), v(4), v(5)]),
       this.phaseRow("Ip", [a(0), a(1), a(2)]),
@@ -532,14 +593,16 @@ export class ThreePhaseTransformerElm extends SimElement {
   }
 
   override getInfoPhasor(): string[] {
+    const loading = this.getLoading();
     const v = (i: number): string => this.polar(this.voltsPhasor[i]);
     const a = (i: number): string => this.polar(this.lineCurrentPhasor(i));
     return [
-      "3φ Transformer (" + this.displayName() + ")  n=" + formatNumber(this.ratio),
+      ...this.describe(),
       this.phaseRow("Vp", [v(0), v(1), v(2)]),
       this.phaseRow("Vs", [v(3), v(4), v(5)]),
       this.phaseRow("Ip", [a(0), a(1), a(2)]),
       this.phaseRow("Is", [a(3), a(4), a(5)]),
+      ...(loading === null ? [] : ["Loading = " + formatNumber(loading * 100) + " % of rated current"]),
     ];
   }
 }

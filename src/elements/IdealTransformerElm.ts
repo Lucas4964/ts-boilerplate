@@ -109,6 +109,7 @@ export class IdealTransformerElm extends TransformerElm {
     if (n === 0) this.ratio = value;
     else if (n === 1) this.rser = value;
   }
+  override setEditChoice(): void {} // the ideal two-port has no nameplate form
 
   override getDumpAttributes(): number[] {
     return [this.ratio, this.orientation, this.rser];
@@ -124,14 +125,7 @@ export class IdealTransformerElm extends TransformerElm {
 
   override draw(g: Graphics): void {
     super.draw(g);
-    // Label always horizontal and BELOW the symbol (never over the coils),
-    // centred on the bounding box regardless of orientation.
-    const bb = this.boundingBox;
-    const label = "ideal n=" + formatNumber(this.ratio);
-    g.setColor(SimElement.valueColor);
-    g.setFontSize(SimElement.valueFontSize);
-    const w = g.measureWidth(label);
-    g.drawString(label, bb.x + bb.width / 2 - w / 2, bb.y + bb.height + SimElement.valueFontSize);
+    this.drawLabel(g, "ideal n=" + formatNumber(this.ratio));
   }
 
   override getInfo(): string[] {
