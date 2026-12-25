@@ -1,9 +1,10 @@
 import type { Simulator } from "../core/Simulator";
 import { Serializer } from "../io/Serializer";
 import { ElementClipboard } from "../io/ElementClipboard";
-import { EditDialog } from "./EditDialog";
 import { CircuitTextDialog } from "./CircuitTextDialog";
 import { SeriesRLDialog } from "./SeriesRLDialog";
+import { ShortCircuitDialog } from "./ShortCircuitDialog";
+import { isDialogOpen } from "./dialogs";
 import { createSeriesRL } from "../util/seriesRL";
 import type { SeriesRLSettings } from "../util/seriesRL";
 import type { CircuitDocument, CircuitMetadata } from "../io/Serializer";
@@ -33,8 +34,10 @@ export class CommandManager {
   }
   get canCreateImpedanceStudy(): boolean {
     return this.sim.sim.analysisMode === "phasor" && this.sim.elmList.some((el) => el instanceof ControlledImpedanceElm)
-      && !EditDialog.isOpen && !CircuitTextDialog.isOpen && !SeriesRLDialog.isOpen;
+      && !isDialogOpen();
   }
+  /** Phasor studies need a circuit and the phasor mode. */
+  get canStudyPhasor(): boolean { return this.sim.sim.analysisMode === "phasor" && this.sim.elmList.length > 0; }
 
   constructor(sim: Simulator) {
     this.sim = sim;
@@ -45,7 +48,7 @@ export class CommandManager {
   }
 
   perform(cmd: string): void {
-    if (EditDialog.isOpen || CircuitTextDialog.isOpen || SeriesRLDialog.isOpen) return;
+    if (isDialogOpen()) return;
     if (cmd === "analysis:impedance-study") {
       if (this.canCreateImpedanceStudy) this.createStudy();
       return;
@@ -94,8 +97,18 @@ export class CommandManager {
         if (el.getOscillationFrequency() > 0) el.setEditValue(1, this.sim.sim.analysisFrequency);
       }
       this.sim.needAnalyze();
+    } else if (cmd.startsWith("short-circuit:")) {
+      if (this.canStudyPhasor) this.pickFault(Number(cmd.slice(14)));
     } else if (cmd.startsWith("rotate:")) this.rotateSelection(cmd.slice(7));
     else if (cmd.startsWith("mode:")) this.sim.setMouseMode(cmd.slice(5));
+  }
+
+  /** Let the user click `count` points (3 = phases A, B, C), then show the fault currents. */
+  private pickFault(count: number): void {
+    this.sim.mouse.startPointPick(count, (points) => {
+      // After this pointer event, whose default action would take the focus back.
+      setTimeout(() => new ShortCircuitDialog(this.sim.elmList, this.sim.sim.analysisFrequency, points, () => this.pickFault(count)));
+    });
   }
 
   /** Rotate the selected element(s) by 90° steps around their common centre.
@@ -218,7 +231,7 @@ export class CommandManager {
   private onKey(e: KeyboardEvent): void {
     // ignore keys while typing in an input (e.g. the speed slider has focus)
     const target = e.target as HTMLElement | null;
-    if (EditDialog.isOpen || CircuitTextDialog.isOpen || SeriesRLDialog.isOpen || e.defaultPrevented) return;
+    if (isDialogOpen() || e.defaultPrevented) return;
     if (target && (target.closest("input, textarea, select") || target.isContentEditable)) return;
 
     if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key.toLowerCase() === "c" || e.key.toLowerCase() === "v")) {
@@ -260,6 +273,7 @@ export class CommandManager {
       e.preventDefault();
     } else if (e.key === "Escape") {
       this.sim.mouse.cancelControlPick();
+      this.sim.mouse.cancelPointPick();
       this.sim.setMouseMode("select");
     }
   }

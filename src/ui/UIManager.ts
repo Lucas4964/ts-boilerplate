@@ -125,6 +125,12 @@ export class UIManager {
     g.setColor("#ff4040");
     g.setLineWidth(2);
     for (const p of s.sim.badConnections) g.drawCircle(p.x, p.y, 6);
+    s.mouse.pointPick?.points.forEach((p, i) => {
+      g.setColor("#ffaa44");
+      g.drawCircle(p.x, p.y, 8);
+      g.setFontSize(14);
+      g.drawString("ABC"[i], p.x + 10, p.y - 8);
+    });
     if (s.mouse.pastePreview.length) {
       ctx.save();
       ctx.globalAlpha = 0.55;
@@ -160,6 +166,10 @@ export class UIManager {
         "⊕ Click an element to use as CONTROL for the " +
         s.mouse.pickingFor.getType().replace("Elm", "") +
         "  (Esc or right-click cancels)";
+    } else if (s.mouse.pointPick) {
+      const { points, count } = s.mouse.pointPick;
+      const what = count === 3 ? "phase " + "ABC"[points.length] : count === 2 ? "point " + (points.length + 1) + " of 2" : "the fault point";
+      text = "⊕ Click " + what + ": a terminal or a wire  (Esc or right-click cancels)";
     } else if (s.sim.stopMessage) {
       text = "⚠ " + s.sim.stopMessage;
     } else {

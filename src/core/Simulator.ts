@@ -160,6 +160,7 @@ export class Simulator {
   setMouseMode(mode: string): void {
     this.mouse.cancelPaste();
     this.mouse.cancelPending(); // drop any half-finished two-click placement
+    this.mouse.cancelPointPick();
     this.mouseMode = mode;
     this.menus.updateModeButtons(mode);
   }

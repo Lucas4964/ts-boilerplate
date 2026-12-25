@@ -3,10 +3,9 @@ import { SimElement } from "../elements/SimElement";
 import { ControlledSourceElm } from "../elements/ControlledSourceElm";
 import { ElementRegistry } from "../elements/ElementRegistry";
 import { EditDialog } from "./EditDialog";
-import { CircuitTextDialog } from "./CircuitTextDialog";
-import { SeriesRLDialog } from "./SeriesRLDialog";
+import { isDialogOpen } from "./dialogs";
 import { ContextMenu } from "./ContextMenu";
-import { Rectangle, distanceSq } from "../geom/Point";
+import { Point, Rectangle, distanceSq } from "../geom/Point";
 
 // Screen-pixel radius for grabbing an element's endpoint handle (to resize it);
 // converted to world units. Body hit-testing itself is pure world-coordinate
@@ -63,7 +62,7 @@ export class MouseManager {
   }
   private sim: Simulator;
   private get dialogOpen(): boolean {
-    return EditDialog.isOpen || CircuitTextDialog.isOpen || SeriesRLDialog.isOpen;
+    return isDialogOpen();
   }
   private draggingNew: SimElement | null = null;
   private movingElement: SimElement | null = null;
@@ -84,8 +83,33 @@ export class MouseManager {
   // controlled source's control (started from its edit dialog).
   pickingFor: ControlledSourceElm | null = null;
 
+  // Point-pick mode: the next left-clicks choose circuit points for a study.
+  pointPick: { points: Point[]; count: number; done: (points: Point[]) => void } | null = null;
+
+  /** Collect `count` points of the circuit, then call `done` (Esc / right-click cancels). */
+  startPointPick(count: number, done: (points: Point[]) => void): void {
+    this.cancelControlPick();
+    this.sim.setMouseMode("select");
+    this.pointPick = { points: [], count, done };
+  }
+  cancelPointPick(): void { this.pointPick = null; }
+
+  /** The terminal nearest to the click, or an end of the wire under it (the same node). */
+  private terminalAt(x: number, y: number): Point | null {
+    const reach = (HANDLE_HIT_PX / this.sim.scale) ** 2;
+    let best: Point | null = null, bestDistance = reach;
+    for (const el of this.sim.elmList) for (const p of el.getPostCountPoints()) {
+      const d = distanceSq(p.x, p.y, x, y);
+      if (d <= bestDistance) { best = p; bestDistance = d; }
+    }
+    if (best) return best;
+    const hit = this.findElementAt(x, y);
+    return hit?.isWire() ? hit.getPost(0) : null;
+  }
+
   /** Enter control-pick mode for a controlled source (Esc / right-click cancels). */
   startControlPick(el: ControlledSourceElm): void {
+    this.cancelPointPick();
     this.pickingFor = el;
     this.sim.setMouseMode("select");
   }
@@ -141,6 +165,11 @@ export class MouseManager {
         e.preventDefault();
         return;
       }
+      if (e.button === 2 && this.pointPick) {
+        this.cancelPointPick();
+        e.preventDefault();
+        return;
+      }
       if (e.button === 2 && this.sim.mouseMode !== "select") {
         this.sim.setMouseMode("select"); // cancels any two-click in progress
         e.preventDefault();
@@ -187,6 +216,17 @@ export class MouseManager {
         this.pickingFor.controlTarget = hit;
         this.pickingFor = null;
         this.sim.needAnalyze();
+      }
+      return;
+    }
+
+    if (this.pointPick) {
+      const point = this.terminalAt(w.x, w.y);
+      const { points, count, done } = this.pointPick;
+      if (point) points.push(point);
+      if (points.length === count) {
+        this.cancelPointPick();
+        done(points);
       }
       return;
     }

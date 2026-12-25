@@ -17,7 +17,13 @@ interface MenuItem {
 const MENU_BAR: { label: string; items: MenuItem[] }[] = [
   { label: "Edit", items: [{ label: "Undo (Ctrl+Z)", command: "undo" }, { label: "Redo (Ctrl+Y)", command: "redo" },
     { label: "Copy", command: "copy" }, { label: "Paste", command: "paste" }] },
-  { label: "Analysis", items: [{ label: "Create Impedance Study...", command: "analysis:impedance-study" },
+  { label: "Analysis", items: [
+    { label: "Short Circuit / Thevenin", sub: [
+      { label: "One Point to Ground...", command: "short-circuit:1" },
+      { label: "Between Two Points...", command: "short-circuit:2" },
+      { label: "Three Phases (A, B, C)...", command: "short-circuit:3" },
+    ] },
+    { label: "Create Impedance Study...", command: "analysis:impedance-study" },
     { label: "Set All Sources to f (Hz)", command: "analysis:match-frequencies" }] },
   {
     label: "Components",
@@ -268,6 +274,7 @@ export class Menus {
             : item.dataset.command === "copy" ? this.sim.commands.canCopy
             : item.dataset.command === "paste" ? this.sim.commands.canPaste
             : item.dataset.command === "analysis:match-frequencies" ? this.sim.commands.canMatchFrequencies
+            : item.dataset.command!.startsWith("short-circuit:") ? this.sim.commands.canStudyPhasor
             : item.dataset.command === "analysis:impedance-study" ? this.sim.commands.canCreateImpedanceStudy : true;
           item.classList.toggle("item-disabled", !enabled);
           item.setAttribute("aria-disabled", String(!enabled));

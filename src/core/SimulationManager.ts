@@ -208,6 +208,10 @@ export class SimulationManager {
   /** False when no ground symbol exists (an arbitrary node is then the 0 V reference). */
   hasGround = true;
 
+  /** Whether a galvanic path (R, L, C, winding, voltage source...) joins two nodes. */
+  sameIsland(a: number, b: number): boolean { return this.island[a] === this.island[b]; }
+  private island: number[] = [];
+
   /** Choose each node's GMIN by whether it has a galvanic path to ground. */
   private assignGmin(): void {
     const parent = Array.from({ length: this.nodeCount }, (_, i) => i);
@@ -217,6 +221,7 @@ export class SimulationManager {
     };
     for (const ce of this.elmList) for (const [a, b] of ce.galvanicPairs()) parent[find(a)] = find(b);
     const ground = find(0);
+    this.island = parent.map((_, i) => find(i));
     this.gmin = Array.from({ length: this.nodeCount - 1 }, (_, i) =>
       find(i + 1) === ground ? SimulationManager.GMIN : SimulationManager.GMIN_FLOATING);
   }
@@ -432,6 +437,29 @@ export class SimulationManager {
     this.solvePhasorNewton(n, loads);
   }
 
+  private ipvtC: number[] = []; // pivots of the factored matrixC
+
+  /**
+   * Thevenin equivalent seen from pairs of nodes, after solvePhasor(): the voltage
+   * at each port as solved, and Z[i][j] = voltage at port i per ampere through port
+   * j with every independent source switched off. Sources only exist on the right
+   * side, so the factored matrix is reused. Current is driven between the two nodes
+   * of a port (never to ground and back), which keeps isolated networks accurate.
+   */
+  thevenin(ports: [number, number][]): { voltage: Complex[]; impedance: Complex[][] } {
+    const n = this.matrixSize;
+    const node = (x: Complex[], i: number): Complex => (i > 0 ? x[i - 1] : Complex.ZERO);
+    const across = (x: Complex[]): Complex[] => ports.map(([p, q]) => node(x, p).sub(node(x, q)));
+    const columns = ports.map(([p, q]) => {
+      const b = new Array<Complex>(n).fill(Complex.ZERO);
+      if (p > 0) b[p - 1] = Complex.ONE;
+      if (q > 0) b[q - 1] = Complex.ONE.neg();
+      luSolveComplex(this.matrixC, n, this.ipvtC, b);
+      return across(b);
+    });
+    return { voltage: across(this.rightSideC), impedance: ports.map((_, i) => columns.map((column) => column[i])) };
+  }
+
   /** One complex stamp + factor + solve + distribute. Returns false if singular. */
   private stampAndSolvePhasor(n: number): boolean {
     this.matrixC = Array.from({ length: n }, () => new Array<Complex>(n).fill(Complex.ZERO));
@@ -443,12 +471,12 @@ export class SimulationManager {
       this.matrixC[i][i] = this.matrixC[i][i].add(new Complex(this.gmin[i], 0));
     }
 
-    const ipvt = new Array(n).fill(0);
-    if (!luFactorComplex(this.matrixC, n, ipvt)) {
+    this.ipvtC = new Array(n).fill(0);
+    if (!luFactorComplex(this.matrixC, n, this.ipvtC)) {
       this.stop("Singular matrix (phasor) — likely a loop of ideal voltage sources (add a series resistor) or a missing ground reference.");
       return false;
     }
-    luSolveComplex(this.matrixC, n, ipvt, this.rightSideC);
+    luSolveComplex(this.matrixC, n, this.ipvtC, this.rightSideC);
     if (!this.rightSideC.every((x) => Number.isFinite(x.re) && Number.isFinite(x.im))) {
       this.stop(SimulationManager.NOT_FINITE);
       return false;

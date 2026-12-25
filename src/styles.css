@@ -468,3 +468,25 @@ input[aria-invalid="true"] {
   .dialog .field { flex-wrap: wrap; gap: 6px; }
   .dialog .field label { flex-basis: 100%; }
 }
+
+/* --- analysis dialogs: short circuit and report --- */
+.study-dialog { width: min(1100px, 94vw); min-width: 0; }
+.study-form { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 10px; }
+.study-field { display: flex; flex-direction: column; gap: 3px; }
+.study-field span { opacity: 0.85; font-size: 12px; }
+.study-field input { width: 130px; }
+.study-field input, .study-field select {
+  background: #15171b;
+  color: var(--toolbar-fg);
+  border: 1px solid var(--toolbar-border);
+  border-radius: 4px;
+  padding: 5px 8px;
+  font-size: 13px;
+}
+.study-field input[aria-invalid="true"] { border-color: #ffaaa3; }
+.study-dialog .field-error { max-width: 100%; }
+.study-notes { margin: 10px 0; font-size: 12px; opacity: 0.75; }
+.study-table { width: 100%; border-collapse: collapse; font: 12px/1.4 ui-monospace, "Cascadia Code", Consolas, monospace; }
+.study-table th, .study-table td { padding: 5px 8px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--toolbar-border); }
+.study-table th { position: sticky; top: 0; background: #23262c; font-weight: 600; }
+.study-table th:first-child, .study-table td:first-child { text-align: left; }
