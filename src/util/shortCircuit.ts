@@ -1,6 +1,6 @@
 import { Complex } from "../core/Complex";
 import { SimulationManager } from "../core/SimulationManager";
-import { ControlledImpedanceElm } from "../elements/ControlledImpedanceElm";
+import { isAtOperatingPoint, isConstantPower } from "../elements/PowerBranch";
 import type { SimElement } from "../elements/SimElement";
 import { Serializer } from "../io/Serializer";
 import type { Point } from "../geom/Point";
@@ -37,7 +37,7 @@ export function peakCurrent(rms: number, z: Complex): number {
 export function shortCircuit(source: SimElement[], frequency: number, points: Point[], options: FaultOptions): Fault[] {
   const elements = Serializer.load(Serializer.dump(source));
   if (options.loads === "ignored") {
-    for (const el of elements) if (el instanceof ControlledImpedanceElm) el.power = el.reactivePowerValue = 0;
+    for (const el of elements) if (isConstantPower(el)) el.disconnect();
   }
   const engine = new SimulationManager();
   engine.analysisMode = "phasor";
@@ -45,7 +45,7 @@ export function shortCircuit(source: SimElement[], frequency: number, points: Po
   engine.analyzeCircuit(elements);
   engine.solvePhasor();
   if (engine.stopMessage) throw new Error(engine.stopMessage);
-  if (elements.some((el) => el instanceof ControlledImpedanceElm && !el.hasValidPhasorOperatingPoint)) {
+  if (!elements.every(isAtOperatingPoint)) {
     throw new Error("The constant-power loads have no valid operating point. Ignore them, or fix the circuit first.");
   }
   const nodes = points.map((p) => {

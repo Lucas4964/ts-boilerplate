@@ -4,6 +4,10 @@ import { ControlledImpedanceElm } from "../elements/ControlledImpedanceElm";
 import { ControlledSourceElm } from "../elements/ControlledSourceElm";
 import { CurrentProbeElm } from "../elements/CurrentProbeElm";
 import { ElementRegistry } from "../elements/ElementRegistry";
+import { isAtOperatingPoint, isConstantPower, isUnsupplied } from "../elements/PowerBranch";
+import type { ConstantPowerLoad } from "../elements/PowerBranch";
+import { ThreePhasePowerLoadElm } from "../elements/ThreePhasePowerLoadElm";
+import { ThreePhaseRLCLoadElm } from "../elements/ThreePhaseRLCLoadElm";
 import type { SimElement } from "../elements/SimElement";
 import { Serializer } from "../io/Serializer";
 import { Point } from "../geom/Point";
@@ -69,9 +73,7 @@ function solve(elements: SimElement[], frequency: number): SimulationManager {
   engine.analyzeCircuit(elements);
   engine.solvePhasor();
   if (engine.stopMessage) throw new Error("Solver: " + engine.stopMessage);
-  const loads = elements.filter((el): el is ControlledImpedanceElm => el instanceof ControlledImpedanceElm);
-  if (loads.some((el) => el.powerControls().length > 0)
-    && (!engine.powerFlowConverged || loads.some((el) => !el.hasValidPhasorOperatingPoint))) {
+  if (!engine.powerFlowConverged || !elements.every(isAtOperatingPoint)) {
     throw new Error("The constant-power flow did not converge to an unlimited operating point.");
   }
   if (elements.some((el) => el.voltsPhasor.some((v) => !finite(v))
@@ -87,9 +89,31 @@ export function assertEquivalent(actual: Complex, expected: Complex, label: stri
   }
 }
 
+/** Impedance captured in each branch of a load; null for a branch that takes no power. */
+function capturedImpedances(load: ConstantPowerLoad): (Complex | null)[] {
+  return load.powerBranches.map((branch) => {
+    if (branch.isOpen) return null;
+    const z = branch.equivalentImpedance(), { p, q } = branch.requested;
+    if (z === null) throw new Error("No finite captured impedance.");
+    if ((p > 0 && z.re === 0) || (q !== 0 && z.im === 0)) throw new Error("A nonzero impedance component underflowed to zero.");
+    return z;
+  });
+}
+/** A three-phase load becomes the R-L-C block that draws the same currents from the same terminals. */
+function threePhaseEquivalent(load: ThreePhasePowerLoadElm, frequency: number): ThreePhaseRLCLoadElm {
+  const result = ElementRegistry.createByName(load.wye ? "WyeRLCElm" : "DeltaRLCElm", load.x, load.y) as ThreePhaseRLCLoadElm;
+  result.spec.assign(capturedImpedances(load).map((z) => {
+    const value = (type: string): number => equivalentParts(z, frequency).find((part) => part.type === type)?.value ?? 0;
+    return { r: value("ResistorElm"), l: value("InductorElm"), c: value("CapacitorElm") };
+  }));
+  result.orientation = load.orientation;
+  result.setPosition(load.x, load.y, load.x2, load.y2);
+  return result;
+}
+
 /** All solving and geometry changes happen on reconstructed objects, never on the source. */
 export function createImpedanceStudy(original: SimElement[], frequency: number, grid = 16): ImpedanceStudy {
-  if (!original.some((el) => el instanceof ControlledImpedanceElm)) throw new Error("No constant-power loads in this circuit.");
+  if (!original.some(isConstantPower)) throw new Error("No constant-power loads in this circuit.");
   const elements = Serializer.load(Serializer.snapshot(original));
   for (const el of elements) {
     if (!(el instanceof ControlledImpedanceElm)) continue;
@@ -110,19 +134,20 @@ export function createImpedanceStudy(original: SimElement[], frequency: number, 
   const converted: SimElement[] = [];
   for (let index = 0; index < elements.length; index++) {
     const el = elements[index];
-    if (!(el instanceof ControlledImpedanceElm)) {
+    if (!isConstantPower(el)) {
       replacements.set(el, [el]);
       converted.push(el);
       continue;
     }
     try {
-      const open = el.power === 0 && el.reactivePower() === 0;
-      const z = el.getEquivalentImpedance();
-      if (!open && z === null) throw new Error("No finite captured impedance.");
-      if (z && ((el.power > 0 && z.re === 0) || (el.reactivePower() !== 0 && z.im === 0))) {
-        throw new Error("A nonzero impedance component underflowed to zero.");
+      if (isUnsupplied(el)) throw new Error("no source reaches it. Connect it or remove it first.");
+      if (el instanceof ThreePhasePowerLoadElm) {
+        const block = threePhaseEquivalent(el, frequency);
+        replacements.set(el, [block]);
+        converted.push(block);
+        continue;
       }
-      const parts = equivalentParts(open ? null : z, frequency);
+      const parts = equivalentParts(capturedImpedances(el)[0], frequency);
       const a = el.getPost(0), b = el.getPost(1);
       const mid = parts.length === 2 ? findSeriesMidpoint(el, [...elements, ...converted], allocated, grid) : null;
       if (mid) allocated.push(mid);
@@ -170,7 +195,7 @@ export function createImpedanceStudy(original: SimElement[], frequency: number, 
       assertEquivalent(target.voltsPhasor[n], v, "element " + (index + 1) + " terminal " + n + " voltage");
     });
     if (!(el instanceof ControlledImpedanceElm)) reference[index].currents.forEach((i, n) => {
-      assertEquivalent(el.getPostCurrentPhasor(n), i, "element " + (index + 1) + " terminal " + n + " current");
+      assertEquivalent(group[0].getPostCurrentPhasor(n), i, "element " + (index + 1) + " terminal " + n + " current");
     });
     const binding = reference[index].binding;
     if (el instanceof CurrentProbeElm && binding && el.binding) {

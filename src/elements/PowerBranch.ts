@@ -32,6 +32,9 @@ export class PowerBranch {
   get isSupplied(): boolean {
     return this.supplied;
   }
+  get requested(): { p: number; q: number } {
+    return this.target();
+  }
   /** Whether the last solve represents the requested power, rather than a numerical limit. */
   get isValid(): boolean {
     return this.supplied && !this.notConverged && !this.saturated;

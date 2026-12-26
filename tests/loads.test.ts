@@ -6,6 +6,10 @@ import { SimulationManager } from "../src/core/SimulationManager";
 import type { SimElement } from "../src/elements/SimElement";
 import { Serializer } from "../src/io/Serializer";
 import { getRatingText } from "../src/util/format";
+import { createImpedanceStudy } from "../src/util/impedanceStudy";
+import { buildReport, reportCSV } from "../src/util/report";
+import { shortCircuit } from "../src/util/shortCircuit";
+import { Point } from "../src/geom/Point";
 
 type AnyElm = SimElement & Record<string, any>;
 const near = (actual: number, expected: number, relative = 1e-9, label = ""): void =>
@@ -349,4 +353,100 @@ test("values in a block read as on a nameplate, whatever the decimal places of t
   assert.deepEqual(labels("DeltaLoadElm 0 0 0 0 0 0 1 1 1 1e4 1e3 1e4 1e3 1e4 1e3"), ["30kW", "3kvar", "per phase"]);
   assert.deepEqual(labels("DeltaRLCElm 0 0 0 0 0 0 1 13800 60 0 1 1 0 -50000"), ["-50kvar", "at 13.8kV"]);
   assert.deepEqual(labels("WyeRLCElm 0 0 0 0 0 0 0 0 0 8 0.03 0"), ["R 8Ω", "L 30mH"]);
+});
+
+// --- studies ----------------------------------------------------------------------
+
+const ALL = ["WyeLoadElm 320 0 0 0 0 0 1 0 1 20000 0.9 8000 0.95 3000 1", "DeltaLoadElm 320 0 0 0 0 0 0 0 1 9000 0.92",
+  "WyeRLCElm 320 0 0 0 0 0 0 1 0 8 0.03 0 12 0 0 20 0.01 8e-4", "DeltaRLCElm 320 0 0 0 0 0 1 380 60 0 1 1 0 -6000"];
+
+test("report: one row per three-phase load, with line voltage, highest current and worst phase", () => {
+  for (const kind of ["solid", "impedance"] as const) {
+    const { elements } = phasor([...feeder(380, 0.05, 1e-4, 0.99), ...neutral(kind), ...ALL]), report = buildReport(elements, 60), blocks = elements.slice(-4);
+    assert.ok(report.valid && report.imbalance < 1e-9, `balance ${report.imbalance}`);
+    assert.deepEqual(report.loads.map((r) => r.id), ["LOAD1", "LOAD2", "LOAD3", "LOAD4"]);
+    assert.deepEqual(report.unsupplied, []);
+    const bus = (n: number): string => report.buses.find((b) => b.point.x === POSTS[n][0] && b.point.y === POSTS[n][1])!.id;
+    const [a, b, c] = blocks[0].voltsPhasor, line = (a.sub(b).abs() + b.sub(c).abs() + c.sub(a).abs()) / 3;
+    // Without load there is no drop: the reference of each phase is its source.
+    const sources = [380, 380 * 0.99, 380].map((v) => v / Math.sqrt(3));
+    blocks.forEach((el, i) => {
+      const row = report.loads[i], wye = el.getType().startsWith("Wye"), phases = [bus(0), bus(1), bus(2)].join(", ");
+      assert.equal(row.at, phases + (wye && kind === "impedance" ? " - " + bus(3) : ""));
+      near(row.voltage, line, 1e-12);
+      near(row.current, Math.max(...[0, 1, 2].map((p) => el.getPostCurrentPhasor(p).abs())), 1e-12);
+      const s = [0, 1, 2].reduce((sum, k) => sum.add(el.branchVoltagePhasor(k).mul(el.branchCurrentPhasor(k).conj())), Complex.ZERO);
+      nearC(row.power, s, 20000, row.id);
+      assert.equal(row.canChangeRole, false);
+      if (wye) {
+        near(row.drop!, Math.max(...[0, 1, 2].map((k) => (1 - el.branchVoltagePhasor(k).abs() / sources[k]) * 100)), 1e-6, row.id);
+        near(row.reference!, ((sources[0] + sources[1] + sources[2]) / 3) * Math.sqrt(3), 1e-9);
+      } else assert.ok(Math.abs(row.reference! - 380) < 3 && row.drop! > 0);
+    });
+    near(report.consumed.re, 31000 + 9000 + report.loads[2].power.re, 1e-9);
+    assert.equal(reportCSV(report).split("LOADS;")[1].trim().split("\r\n").length, 5);
+  }
+});
+
+test("report: a floating star point uses the line voltages, and loads left out are named", () => {
+  const { elements } = phasor([...feeder(380), "WyeRLCElm 320 0 0 0 0 0 0 0 0 8 0.03 0", "WyeLoadElm 800 0 0 0 0", "ControlledImpedanceElm 800 400 896 400 0 1000 1 1"]);
+  const report = buildReport(elements, 60);
+  near(report.loads[0].reference!, 380, 1e-9);
+  near(report.loads[0].drop!, (1 - report.loads[0].voltage / 380) * 100, 1e-6);
+  assert.ok(report.valid);
+  assert.deepEqual(report.unsupplied, ["LOAD2", "LOAD3"]);
+  assert.ok(report.imbalance < 1e-6);
+});
+
+test("report: a series RLC element counts as a line or as a load, by its voltage", () => {
+  const { elements } = phasor(["ACVoltageElm 0 0 96 0 0 220 60 0", "GroundElm 0 0 0 32 0", "SeriesRLCElm 96 0 192 0 0 0 0 0 0.2 5e-4 0", "SeriesRLCElm 192 0 192 96 0 0 0 0 10 0.01 0", "GroundElm 192 96 192 128 0"]);
+  const report = buildReport(elements, 60);
+  assert.deepEqual([report.sections.map((r) => r.id), report.loads.map((r) => r.id)], [["RLC1"], ["RLC2"]]);
+  assert.ok(report.loads[0].canChangeRole && report.sections[0].canChangeRole);
+  assert.ok(report.imbalance < 1e-9);
+});
+
+test("short circuit: ignoring constant power leaves out every such load, and R, L, C always take part", () => {
+  const at = [0, 1, 2].map((i) => new Point(POSTS[i][0], POSTS[i][1])), zf = Complex.ZERO, network = [...feeder(380), ...neutral("solid")];
+  const run = (lines: string[], loads: "ignored" | "impedance") => shortCircuit(Serializer.load([...network, ...lines].join("\n")), 60, at, { faultImpedance: zf, voltageFactor: 1, loads });
+  const same = (a: ReturnType<typeof run>, b: ReturnType<typeof run>): void => a.forEach((fault, i) => near(fault.current, b[i].current, 1e-8, fault.name));
+  const single = "ControlledImpedanceElm 320 0 448 48 0 9200 0.92 1 2 0 10000"; // typed as S + PF
+  same(run([ALL[0], ALL[1], single], "ignored"), run([], "ignored"));
+  // In a bolted fault at its own bus an impedance does not change the current, E/Zs, but it is part of Zth.
+  const rlc = run(["DeltaRLCElm 320 0 0 0 0 0 0 0 0 30 0 0"], "ignored")[0], bare = run([], "ignored")[0], zs = bare.impedance!;
+  near(rlc.current, bare.current, 1e-8);
+  nearC(rlc.impedance!, zs.scale(10).div(zs.add(new Complex(10))), zs.abs()); // 30 Ω in delta = 10 Ω per phase
+  // as impedances: the block and its three single-phase parts give the same
+  const parts = [[8000, 3000], [5000, 0], [2000, -1000]];
+  for (const wye of [true, false]) {
+    same(run([`${wye ? "WyeLoadElm" : "DeltaLoadElm"} 320 0 0 0 0 0 1 1 1 ${parts.flat().join(" ")}`], "impedance"),
+      run(parts.map(([p, q], i) => `ControlledImpedanceElm ${ends(wye, i).flat().join(" ")} 0 ${p} 1 1 1 ${q}`), "impedance"));
+  }
+  // a load still to be wired does not get in the way
+  same(run(["DeltaLoadElm 800 0 0 0 0"], "impedance"), run([], "impedance"));
+});
+
+test("impedance study: three-phase constant-power loads become R-L-C blocks with the same solution", () => {
+  for (const orientation of [0, 1, 2, 3]) {
+    const loads = [`WyeLoadElm 320 0 0 0 0 0 1 1 1 20000 5000 8000 -3000 0 0`, "DeltaLoadElm 320 0 0 0 0 0 0 2 1 9000 0.92", `DeltaLoadElm 1600 0 0 0 0 ${orientation} 0 0 1 3000 0.8`];
+    const posts = (Serializer.load(loads[2])[0] as AnyElm).getPostCountPoints();
+    const wires = posts.map((p, i) => `ResistorElm 320 ${48 * i} ${p.x} ${p.y} 0 0.1`);
+    const { elements } = phasor([...feeder(380), ...neutral("impedance"), ...wires, ...loads]);
+    const study = createImpedanceStudy(elements, 60), blocks = study.elements.slice(-3) as AnyElm[];
+    assert.deepEqual(blocks.map((el) => el.getType()), ["WyeRLCElm", "DeltaRLCElm", "DeltaRLCElm"]);
+    const solved = phasor([Serializer.dump(study.elements)]).elements.slice(-3);
+    solved.forEach((el, k) => {
+      const before = elements.at(k - 3)!;
+      assert.deepEqual(el.getPostCountPoints(), before.getPostCountPoints());
+      for (let p = 0; p < el.getPostCount(); p++) nearC(el.getPostCurrentPhasor(p), before.getPostCurrentPhasor(p), 100, `${el.getType()} terminal ${p}`, 1e-7);
+    });
+    assert.deepEqual(blocks[0].spec.branch(2), { r: 0, l: 0, c: 0 }); // the phase without power stays open
+  }
+  // on a balanced network a load given as a total stays given once for all phases
+  for (const type of ["WyeLoadElm", "DeltaLoadElm"]) {
+    const { elements } = phasor([...feeder(380), ...neutral("solid"), type + " 320 0 0 0 0 0 0 2 1 9000 0.92"]);
+    assert.match(createImpedanceStudy(elements, 60).elements.at(-1)!.getInfoPhasor().join("\n"), /in each phase/);
+  }
+  const loose = phasor([...feeder(380), ...neutral("solid"), ALL[0], "DeltaLoadElm 800 0 0 0 0"]).elements;
+  assert.throws(() => createImpedanceStudy(loose, 60), /no source reaches it/);
 });

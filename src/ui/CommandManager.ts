@@ -12,7 +12,7 @@ import { createSeriesRL } from "../util/seriesRL";
 import type { SeriesRLSettings } from "../util/seriesRL";
 import type { CircuitDocument, CircuitMetadata } from "../io/Serializer";
 import { SimulationManager } from "../core/SimulationManager";
-import { ControlledImpedanceElm } from "../elements/ControlledImpedanceElm";
+import { isConstantPower } from "../elements/PowerBranch";
 import { createImpedanceStudy } from "../util/impedanceStudy";
 import { reserveStudyTab, closeStudyTab, deliverStudy } from "../io/StudySession";
 
@@ -38,7 +38,7 @@ export class CommandManager {
       && el.getOscillationFrequency() !== this.sim.sim.analysisFrequency);
   }
   get canCreateImpedanceStudy(): boolean {
-    return this.sim.sim.analysisMode === "phasor" && this.sim.elmList.some((el) => el instanceof ControlledImpedanceElm)
+    return this.sim.sim.analysisMode === "phasor" && this.sim.elmList.some(isConstantPower)
       && !isDialogOpen();
   }
   /** Phasor studies need a circuit and the phasor mode. */

@@ -63,8 +63,9 @@ export class RLCSpec {
   }
   /** Take the given values, one set per branch. */
   assign(values: RLC[]): void {
+    const same = (a: number, b: number): boolean => Math.abs(a - b) <= 1e-9 * Math.abs(b); // equal but for rounding
     this.byPower = false;
-    this.separate = values.some((v) => v.r !== values[0].r || v.l !== values[0].l || v.c !== values[0].c);
+    this.separate = values.some((v) => !same(v.r, values[0].r) || !same(v.l, values[0].l) || !same(v.c, values[0].c));
     this.typed = values.map((v) => ({ ...v }));
   }
 

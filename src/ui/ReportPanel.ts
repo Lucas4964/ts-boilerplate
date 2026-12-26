@@ -1,6 +1,7 @@
 import type { Simulator } from "../core/Simulator";
 import type { Complex } from "../core/Complex";
 import type { SimElement } from "../elements/SimElement";
+import { ThreePhaseLoadElm } from "../elements/ThreePhaseLoadElm";
 import type { Point } from "../geom/Point";
 import type { Graphics } from "./Graphics";
 import { downloadText } from "../io/download";
@@ -91,8 +92,10 @@ export class ReportPanel {
     const problem = engine.analysisMode !== "phasor" ? "The report is a phasor analysis. Switch to Phasor to update it."
       : this.sim.elmList.length === 0 ? "The circuit is empty." : engine.stopMessage;
     this.report = problem ? null : buildReport(this.sim.elmList, engine.analysisFrequency, this.references);
-    this.message.textContent = problem ?? (this.report!.valid ? ""
-      : "A constant-power load has no valid operating point (more power than the network can deliver). These figures are not a solution.");
+    const left = this.report?.unsupplied ?? [];
+    this.message.textContent = problem ?? (!this.report!.valid
+      ? "A constant-power load has no valid operating point (more power than the network can deliver). These figures are not a solution."
+      : left.length ? `Not supplied, so left out of these figures: ${left.join(", ")}. No source reaches ${left.length > 1 ? "them" : "it"}, in whole or in part.` : "");
     this.download.disabled = !this.report;
     this.render();
   }
@@ -125,7 +128,8 @@ export class ReportPanel {
     const note = document.createElement("p");
     note.className = "study-notes";
     note.textContent = "Drop = reference minus voltage, over the reference. The reference is the voltage without load, carried from the sources through the transformers, "
-      + "unless you type a nominal voltage above (to ground, not between phases, for the buses of a grounded network). A section's drop is the difference between its ends, so drops add up along the way to a bus.";
+      + "unless you type a nominal voltage above (to ground, not between phases, for the buses of a grounded network). A section's drop is the difference between its ends, so drops add up along the way to a bus. "
+      + "A three-phase load shows its mean line voltage, its highest line current and the drop of its worst phase.";
     this.tables.append(note);
   }
 
@@ -213,17 +217,18 @@ export class ReportPanel {
     if (!this.root || !this.report || this.sim.sim.phasorDirty) return;
     g.setFontSize(12);
     g.setColor("#7ee787");
-    const transformers = this.sim.elmList.filter((el) => el.getType().includes("Transformer"));
+    const isBlock = (el: SimElement): boolean => el.getType().includes("Transformer") || el instanceof ThreePhaseLoadElm;
+    const blocks = this.sim.elmList.filter(isBlock);
     for (const { id, point } of this.report.buses) {
-      // At the right of the terminal, unless a transformer (with its polarity mark) is there.
-      const left = transformers.some((el) => el.boundingBox.x + el.boundingBox.width / 2 > point.x
+      // At the right of the terminal, unless a block is there: a transformer, with its polarity mark, or a load.
+      const left = blocks.some((el) => el.boundingBox.x + el.boundingBox.width / 2 > point.x
         && el.getPostCountPoints().some((p) => p.x === point.x && p.y === point.y));
       g.drawString(id, left ? point.x - 5 - g.measureWidth(id) : point.x + 5, point.y + 15);
     }
     for (const [el, id] of this.report.labels) {
       // On the side opposite to the element's own value: below, or to the left if upright.
       const x = (el.x + el.x2) / 2, y = (el.y + el.y2) / 2, width = g.measureWidth(id);
-      if (el.getType().includes("Transformer")) { // where the transformer has neither text nor terminals
+      if (isBlock(el)) { // where the block has neither text nor terminals
         const box = el.boundingBox, upright = el.getPost(0).x === el.getPost(1).x;
         if (upright) g.drawString(id, box.x + (box.width - width) / 2, box.y + box.height + 6);
         else g.drawString(id, box.x - width, box.y + box.height / 2 + 4);

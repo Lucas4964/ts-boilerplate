@@ -1,9 +1,10 @@
 import { Complex } from "../core/Complex";
 import { SimulationManager } from "../core/SimulationManager";
-import { ControlledImpedanceElm } from "../elements/ControlledImpedanceElm";
 import { ControlledSourceElm } from "../elements/ControlledSourceElm";
 import { CurrentElm } from "../elements/CurrentElm";
+import { isAtOperatingPoint, isConstantPower, isUnsupplied } from "../elements/PowerBranch";
 import { SimElement } from "../elements/SimElement";
+import { ThreePhaseLoadElm } from "../elements/ThreePhaseLoadElm";
 import { ThreePhaseTransformerElm } from "../elements/ThreePhaseTransformerElm";
 import { TransformerElm } from "../elements/TransformerElm";
 import { VoltageElm } from "../elements/VoltageElm";
@@ -15,6 +16,7 @@ import { Serializer } from "../io/Serializer";
 
 export interface BusRow { id: string; point: Point; voltage: Complex; reference: number | null; drop: number | null }
 export interface PowerRow { id: string; elements: SimElement[]; at: string; voltage: number; current: number; power: Complex }
+/** A three-phase load has its mean line voltage, its highest line current and the drop of its worst phase. */
 export interface LoadRow extends PowerRow { reference: number | null; drop: number | null; canChangeRole: boolean }
 export interface SectionRow {
   id: string; elements: SimElement[]; from: string; to: string; current: number;
@@ -28,6 +30,7 @@ export interface Report {
   imbalance: number; // |sum of all powers| / generated: how well the solution closes
   levels: number[]; // distinct no-load voltages (V), each with its own reference
   valid: boolean; // false when a constant-power load has no valid operating point
+  unsupplied: string[]; // loads left out of the solution, because no source reaches them
   labels: Map<SimElement, string>; // element ids, also drawn on the canvas
 }
 
@@ -39,8 +42,10 @@ export function setReportRole(elements: SimElement[], role: "load" | "section"):
 }
 
 type Role = "source" | "controlled" | "transformer" | "load" | "section" | null;
-const PASSIVE = ["ResistorElm", "InductorElm", "CapacitorElm", "AmmeterElm"];
-const PREFIX: Record<string, string> = { ResistorElm: "R", InductorElm: "L", CapacitorElm: "C", AmmeterElm: "A", ControlledImpedanceElm: "LOAD" };
+const JOINED = ["ResistorElm", "InductorElm", "CapacitorElm", "AmmeterElm"]; // pieces of one line or load
+const PASSIVE = [...JOINED, "SeriesRLCElm"];
+const PREFIX: Record<string, string> = { ResistorElm: "R", InductorElm: "L", CapacitorElm: "C", AmmeterElm: "A", SeriesRLCElm: "RLC" };
+const isAlwaysLoad = (el: SimElement): boolean => isConstantPower(el) || el instanceof ThreePhaseLoadElm;
 
 /**
  * Highest voltage to ground in the part of the circuit around each node, where
@@ -53,7 +58,7 @@ function localVoltages(elements: SimElement[]): (node: number) => number {
     return n;
   };
   for (const el of elements) {
-    const pairs = el instanceof ControlledImpedanceElm ? [[el.nodes[0], el.nodes[1]]] : el.galvanicPairs();
+    const pairs = isConstantPower(el) ? el.powerBranches.map((_, i) => el.branchEnds(i).map((n) => el.nodes[n])) : el.galvanicPairs();
     for (const [a, b] of pairs) if (a !== 0 && b !== 0 && find(a) !== find(b)) parent.set(find(a), find(b));
   }
   for (const el of elements) {
@@ -69,7 +74,7 @@ function roleOf(el: SimElement, localVoltage: (node: number) => number): Role {
   if (el instanceof VoltageElm || el instanceof CurrentElm) return "source";
   if (el instanceof ControlledSourceElm) return "controlled";
   if (el instanceof TransformerElm || el instanceof ThreePhaseTransformerElm) return "transformer";
-  if (el instanceof ControlledImpedanceElm) return "load";
+  if (isAlwaysLoad(el)) return "load";
   if (!PASSIVE.includes(el.getType())) return null;
   if (el.flags & FLAG_LOAD) return "load";
   if (el.flags & FLAG_SECTION) return "section";
@@ -81,7 +86,7 @@ function roleOf(el: SimElement, localVoltage: (node: number) => number): Role {
 
 function prefixOf(el: SimElement): string {
   return el instanceof VoltageElm ? "V" : el instanceof CurrentElm ? "I" : el instanceof ControlledSourceElm ? "CS"
-    : PREFIX[el.getType()] ?? "T";
+    : isAlwaysLoad(el) ? "LOAD" : PREFIX[el.getType()] ?? "T";
 }
 
 /** Complex power absorbed through all terminals, whatever the element's own sign convention.
@@ -137,7 +142,7 @@ export function buildReport(elements: SimElement[], frequency: number, reference
   const next = (chain: SimElement[], node: number): number | undefined => {
     const at = terminals.get(node) ?? [];
     if (node === 0 || at.length !== 2 || roles[at[0]] !== roles[at[1]]) return undefined;
-    return at.find((j) => !seen.has(j) && PASSIVE.includes(elements[j].getType())
+    return at.find((j) => !seen.has(j) && JOINED.includes(elements[j].getType())
       && chain.every((el) => el.getType() !== elements[j].getType()));
   };
   interface Chain { elements: SimElement[]; start: number; end: number }
@@ -154,7 +159,7 @@ export function buildReport(elements: SimElement[], frequency: number, reference
       }
       return node;
     };
-    if (role === "load" && el instanceof ControlledImpedanceElm) return [chain];
+    if (!JOINED.includes(el.getType())) return [chain]; // complete by itself
     chain.end = extend(chain.end, (added) => chain.elements.push(added));
     chain.start = extend(chain.start, (added) => chain.elements.unshift(added));
     return [chain];
@@ -203,9 +208,24 @@ export function buildReport(elements: SimElement[], frequency: number, reference
   const total = (list: SimElement[]): Complex => list.reduce((s, el) => s.add(absorbed(el)), Complex.ZERO);
   const place = (a: number, b: number): string => (b === 0 ? busId.get(a)! : a === 0 ? busId.get(b)! : busId.get(a) + " - " + busId.get(b));
 
-  const loads: LoadRow[] = loadChains.map(({ elements: list, start, end }) => ({
+  const mean = (values: number[]): number => values.reduce((a, b) => a + b, 0) / values.length;
+  const threePhaseRow = (el: ThreePhaseLoadElm): LoadRow => {
+    const phases = [0, 1, 2], [a, b, c, n] = el.nodes, lines = [[a, b], [b, c], [c, a]];
+    // Each branch against its own reference; a star point left open has none, so the lines are used.
+    const branches = phases.map((i) => el.branchEnds(i).map((p) => el.nodes[p]));
+    const byBranch = branches.every(([p, q]) => referenceFor(p, q) !== null), pairs = byBranch ? branches : lines;
+    const references = pairs.map(([p, q]) => referenceFor(p, q)), drops = pairs.map(([p, q]) => percent(1, perUnit(p, q)));
+    const known = !references.includes(null);
+    return {
+      id: ids.get(el)!, elements: [el], at: [a, b, c].map((p) => busId.get(p)).join(", ") + (el.wye && n !== 0 ? " - " + busId.get(n) : ""),
+      voltage: mean(lines.map(([p, q]) => between(p, q))), current: Math.max(...phases.map((p) => el.getPostCurrentPhasor(p).abs())), power: absorbed(el),
+      reference: known ? mean(references as number[]) * (el.wye && byBranch ? Math.sqrt(3) : 1) : null, // of the line voltage
+      drop: known ? Math.max(...(drops as number[])) : null, canChangeRole: false,
+    };
+  };
+  const loads: LoadRow[] = loadChains.map(({ elements: list, start, end }) => (list[0] instanceof ThreePhaseLoadElm ? threePhaseRow(list[0]) : {
     id: nameOf(list), elements: list, at: place(start, end), voltage: between(start, end), current: list[0].getPostCurrentPhasor(0).abs(),
-    power: total(list), reference: referenceFor(start, end), drop: percent(1, perUnit(start, end)), canChangeRole: !(list[0] instanceof ControlledImpedanceElm),
+    power: total(list), reference: referenceFor(start, end), drop: percent(1, perUnit(start, end)), canChangeRole: !isAlwaysLoad(list[0]),
   }));
 
   const sections: SectionRow[] = sectionChains.map(({ elements: list, start, end }) => {
@@ -224,7 +244,7 @@ export function buildReport(elements: SimElement[], frequency: number, reference
       const units = three ? nodes.map((n) => perUnit(n, 0)) : [perUnit(nodes[0], nodes[1])];
       return {
         name: three ? nodes.map((n) => busId.get(n)).join(", ") : place(nodes[0], nodes[1]),
-        unit: units.some((u) => u === null) ? null : (units as number[]).reduce((a, b) => a + b, 0) / units.length,
+        unit: units.some((u) => u === null) ? null : mean(units as number[]),
         current: Math.max(...posts.map((p) => el.getPostCurrentPhasor(p).abs())),
         power: posts.reduce((s, p) => s + el.voltsPhasor[p].mul(el.getPostCurrentPhasor(p).conj()).re, 0),
       };
@@ -248,7 +268,8 @@ export function buildReport(elements: SimElement[], frequency: number, reference
     sources, buses, sections, loads, generated, consumed, losses, controlled,
     imbalance: scale === 0 ? 0 : generated.sub(consumed).sub(losses).sub(controlled).abs() / scale,
     levels: levels.sort((a, b) => b - a),
-    valid: !elements.some((el) => el instanceof ControlledImpedanceElm && !el.hasValidPhasorOperatingPoint),
+    valid: elements.every(isAtOperatingPoint),
+    unsupplied: elements.filter(isUnsupplied).map((el) => ids.get(el)!),
     labels: ids,
   };
 }
