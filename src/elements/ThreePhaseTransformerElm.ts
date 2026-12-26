@@ -424,10 +424,12 @@ export class ThreePhaseTransformerElm extends SimElement {
       this.drawDots(g, this.cposts[i], new Point(bodyL, this.cposts[i].y), this.curcounts[i]);
       this.drawDots(g, this.cposts[3 + i], new Point(bodyR, this.cposts[3 + i].y), this.curcounts[3 + i]);
     }
-    // dot-convention markers ("*") on the primary/secondary phase-A reference terminals
-    this.drawRefStar(g, bodyL + 4, yT + 5);
-    this.drawRefStar(g, bodyR - 4, yT + 5);
     g.restore();
+    // dot-convention markers ("*") beside the phase-A leads, outside the body
+    for (const x of [bodyL - SimElement.MARK_OFFSET, bodyR + SimElement.MARK_OFFSET]) {
+      const at = this.rotWorld(x, yT + SimElement.MARK_OFFSET, ccx, ccy);
+      this.drawRefStar(g, at.x, at.y);
+    }
 
     this.drawPosts(g); // real (rotated) post markers, world space
 
@@ -437,10 +439,11 @@ export class ThreePhaseTransformerElm extends SimElement {
     g.setColor(SimElement.elementColor);
     g.setFontSize(11);
     for (let i = 0; i < 3; i++) {
-      const pp = this.rotWorld(bodyL + 3, this.cposts[i].y - 3, ccx, ccy);
-      g.drawString(pl[i], pp.x, pp.y);
-      const sp = this.rotWorld(bodyR - 9, this.cposts[3 + i].y - 3, ccx, ccy);
-      g.drawString(sl[i], sp.x, sp.y);
+      // centred on the lead, just inside the body, at any orientation
+      const pp = this.rotWorld(bodyL + 9, this.cposts[i].y, ccx, ccy);
+      g.drawString(pl[i], pp.x - g.measureWidth(pl[i]) / 2, pp.y + 4);
+      const sp = this.rotWorld(bodyR - 9, this.cposts[3 + i].y, ccx, ccy);
+      g.drawString(sl[i], sp.x - g.measureWidth(sl[i]) / 2, sp.y + 4);
     }
     // vector group + ratio, at the rotated body centre
     const center = this.rotWorld(Math.round((bodyL + bodyR) / 2), this.cposts[1].y, ccx, ccy);

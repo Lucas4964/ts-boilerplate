@@ -116,15 +116,15 @@ export class VoltageElm extends SimElement {
   protected drawSymbol(g: Graphics): void {
     const r = this.radius();
     if (this.waveform === VoltageElm.WF_AC) {
+      // IEC alternating-current sign "~": one period, positive half first, upright in
+      // any orientation of the source. Not rounded to pixels, which would deform it.
+      const center = this.interpPoint(this.lead1, this.lead2, 0.5);
       const xs: number[] = [];
       const ys: number[] = [];
-      const m = 20;
+      const m = 40;
       for (let i = 0; i <= m; i++) {
-        const f = 0.5 + (i / m - 0.5) * 0.7;
-        const off = Math.sin((i / m - 0.5) * 2 * Math.PI) * r * 0.5;
-        const p = this.interpPoint(this.lead1, this.lead2, f, off);
-        xs.push(p.x);
-        ys.push(p.y);
+        xs.push(center.x + (i / m - 0.5) * 1.2 * r);
+        ys.push(center.y - Math.sin((i / m) * 2 * Math.PI) * 0.32 * r);
       }
       g.drawPolyline(xs, ys, xs.length);
     } else {
@@ -147,7 +147,7 @@ export class VoltageElm extends SimElement {
     g.drawCircle(center.x, center.y, this.radius());
     this.drawSymbol(g);
     this.doDots(g);
-    this.drawReferenceMark(g); // white dot on the (+) terminal (post 1)
+    this.drawReferenceMark(g, this.radius()); // "*" on the (+) terminal (post 1)
     this.drawPosts(g);
   }
 

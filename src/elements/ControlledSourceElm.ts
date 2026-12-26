@@ -101,7 +101,7 @@ export abstract class ControlledSourceElm extends SimElement {
     super.setPoints();
     if (this.isRemote()) {
       // Plain 2-terminal linear geometry (like the independent sources).
-      this.calcLeads(36);
+      this.calcLeads(28); // the diamond, tip to tip
       return;
     }
     // Canonical axis-aligned square-ish box; control = left, output = right.
@@ -206,7 +206,7 @@ export abstract class ControlledSourceElm extends SimElement {
       g.restore();
     }
     this.doDots(g);
-    this.drawReferenceMark(g); // "*" on out+ (post 1)
+    this.drawReferenceMark(g, 10); // "*" on out+ (post 1)
     this.drawValues(g, this.getType().replace("Elm", "") + " " + this.gainText(), s + 4);
     this.drawPosts(g);
     // dashed link to the control element (or nothing when no control yet)

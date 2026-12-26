@@ -200,7 +200,7 @@ export class ControlledImpedanceElm extends SimElement {
     }
     this.doDots(g);
     this.drawValues(g, this.canvasValueText(), hs + 6);
-    this.drawReferenceMark(g);
+    this.drawReferenceMark(g, 15);
     this.drawPosts(g);
   }
 

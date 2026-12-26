@@ -548,25 +548,40 @@ export abstract class SimElement {
   }
 
   /**
-   * Small white dot beside the reference terminal (see getReferenceNode), so
-   * the user can see at a glance which node is the positive voltage reference.
-   * Placed at the body end on the reference side, nudged perpendicular so it
-   * sits next to the symbol rather than on the wire.
+   * White "*" at the positive voltage reference (see getReferenceNode): beside that
+   * terminal's lead, just outside the body, on the side opposite to the value text.
+   * An element too short to have a lead gets it beside the body, `clear` away from
+   * the axis (the half-width of the symbol plus the mark).
    */
-  protected drawReferenceMark(g: Graphics): void {
-    const base = this.getReferenceNode() === 1 ? this.lead2 : this.lead1;
-    const cx = Math.round(base.x + this.dpx1 * 8);
-    const cy = Math.round(base.y + this.dpy1 * 8);
-    this.drawRefStar(g, cx, cy);
+  protected drawReferenceMark(g: Graphics, clear: number): void {
+    const second = this.getReferenceNode() === 1;
+    const base = second ? this.lead2 : this.lead1, post = second ? this.point2 : this.point1;
+    const room = Math.hypot(post.x - base.x, post.y - base.y);
+    const out = (second ? 1 : -1) * (room >= 5 ? Math.min(6, room) : -3); // along the axis, from the body end
+    const side = -this.valueSide() * (room >= 5 ? SimElement.MARK_OFFSET : clear);
+    this.drawRefStar(g, base.x - this.dpy1 * out + this.dpx1 * side, base.y + this.dpx1 * out + this.dpy1 * side);
   }
 
-  /** Draw the reference-terminal marker — a small white "*" centered on (x, y).
-   *  (Replaces the former dot; shared by R/L/C, sources and the transformers.) */
+  /** Distance between a wire and the centre of a mark beside it. */
+  protected static readonly MARK_OFFSET = 7;
+
+  /** The reference mark: a small white "*" exactly centred on (x, y). Drawn with
+   *  strokes, because the centre of the character depends on the font. */
   protected drawRefStar(g: Graphics, x: number, y: number): void {
+    const r = 3.2;
     g.setColor("#ffffff");
-    g.setFontSize(11);
-    const w = g.measureWidth("*");
-    g.drawString("*", x - w / 2, y + 4); // baseline nudge to visually center "*"
+    g.setLineWidth(1.2);
+    for (const angle of [Math.PI / 2, Math.PI / 6, -Math.PI / 6]) {
+      const dx = r * Math.cos(angle), dy = r * Math.sin(angle);
+      g.drawLine(x - dx, y - dy, x + dx, y + dy);
+    }
+  }
+
+  /** Side of the axis where drawValues puts the text: +1 along (dpx1, dpy1), or −1. */
+  protected valueSide(): number {
+    if (Math.abs(this.dpx1) < 0.05) return this.dpy1 < 0 ? 1 : -1; // horizontal: text above
+    const textAtLeft = this.x < this.x2 && this.y > this.y2;
+    return this.dpx1 < 0 === textAtLeft ? 1 : -1;
   }
 
   /** Value text to print beside the element on the canvas (e.g. "1H", "j377").
@@ -632,6 +647,16 @@ export abstract class SimElement {
       const x0 = Math.floor(a.x + (di * dx) / dn);
       const y0 = Math.floor(a.y + (di * dy) / dn);
       g.fillRect(x0 - 1, y0 - 1, 2, 2);
+    }
+  }
+
+  /** Dots that keep their spacing around the corners of a path. */
+  protected drawDotsAlong(g: Graphics, path: Point[], pos: number): void {
+    if (pos === 0) return; // no current yet
+    let done = 0;
+    for (let i = 1; i < path.length; i++) {
+      this.drawDots(g, path[i - 1], path[i], pos - done || 1e-9);
+      done += Math.hypot(path[i].x - path[i - 1].x, path[i].y - path[i - 1].y);
     }
   }
 

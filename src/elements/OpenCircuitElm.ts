@@ -26,7 +26,7 @@ export class OpenCircuitElm extends SimElement {
     g.drawLineP(this.point2, this.lead2);
     g.drawCircle(this.lead1.x, this.lead1.y, 3);
     g.drawCircle(this.lead2.x, this.lead2.y, 3);
-    this.drawReferenceMark(g);
+    this.drawReferenceMark(g, 8);
     this.drawPosts(g);
   }
   override getInfo(): string[] { return ["Open Circuit", this.voltageDiffInfo(), this.currentInfo()]; }

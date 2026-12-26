@@ -11,10 +11,10 @@ import { NAMEPLATE_FIELDS, dumpNameplate, loadNameplate, nameplateInfo, nameplat
 import type { CoupledWindings, Nameplate } from "../util/transformerNameplate";
 
 const GRID = 16; // mirror Simulator.gridSize; keeps rotated posts grid-aligned
-// Coil body length, mirroring InductorElm's calcLeads(32): the windings are drawn
-// with the SAME symbol as an inductor (tangent semicircles + straight leads), so
-// the body is a fixed length centred on the winding and the leads take the rest.
-const COIL_BODY = 32;
+// Symbol of ATPDraw: two facing coils of fixed size in the middle of the box, joined
+// to the terminals by leads. The coils use the humps of our inductor.
+const COIL_BODY = 40; // length of a coil (four humps)
+const COIL_GAP = 22; // distance between the axes of the two coils
 
 // Transformer = two magnetically-coupled inductors, modelled exactly like SPICE
 // (ngspice mut/ind): the *branch-current* (impedance) formulation. Each winding
@@ -89,12 +89,10 @@ export class TransformerElm extends SimElement {
     return { l1, l2, m, r1: 0, r2: 0 };
   }
 
-  /** Dropped with a plain click, the box should be a compact upright transformer:
-   *  32 x 48, i.e. the COIL_BODY plus one grid of lead at each end. The
-   *  2-terminal default ({dx:64, dy:0}) is a horizontal stroke, which here
-   *  produced a 64x64 box — the windings ended up as far apart as they are tall. */
+  /** Dropped with a plain click: the coil body plus a short straight end, and
+   *  leads long enough for the polarity marks and the winding labels. */
   override getDefaultDragOffset(): { dx: number; dy: number } {
-    return { dx: 32, dy: 48 };
+    return { dx: 64, dy: 48 };
   }
 
   override setPoints(): void {
@@ -264,114 +262,81 @@ export class TransformerElm extends SimElement {
 
   // --- drawing --------------------------------------------------------------
 
-  /** The two central iron-core lines, drawn in WORLD space between the two
-   *  windings and parallel to the winding axis. Overridable so the ideal
-   *  transformer, which has no physical core, can skip them. */
-  protected drawCore(g: Graphics, posts: Point[]): void {
-    // Midpoint between the two windings, and the winding-axis unit + perpendicular.
-    const pMid = { x: (posts[0].x + posts[1].x) / 2, y: (posts[0].y + posts[1].y) / 2 };
-    const sMid = { x: (posts[2].x + posts[3].x) / 2, y: (posts[2].y + posts[3].y) / 2 };
-    const cx = (pMid.x + sMid.x) / 2;
-    const cy = (pMid.y + sMid.y) / 2;
-    const ax = posts[1].x - posts[0].x;
-    const ay = posts[1].y - posts[0].y;
-    const len = Math.hypot(ax, ay);
-    if (len === 0) return;
-    const ux = ax / len;
-    const uy = ay / len;
-    const px = uy; // perpendicular (uy, -ux): the "toward-secondary" side
-    const py = -ux;
-    const h = Math.min(COIL_BODY, len) / 2; // match the coil body, not the full span
-    for (const s of [-3, 3]) {
-      g.drawLine(
-        Math.round(cx + px * s - ux * h),
-        Math.round(cy + py * s - uy * h),
-        Math.round(cx + px * s + ux * h),
-        Math.round(cy + py * s + uy * h),
-      );
-    }
-  }
+  /** Names of the two windings, shown while the transformer is selected (as in ATPDraw). */
+  protected windingNames(): [string, string] { return ["1", "2"]; }
+  /** The ideal transformer has no iron core to draw. */
+  protected hasCore(): boolean { return true; }
 
-  /** One winding, drawn between its two WORLD posts with the SAME symbol as an
-   *  inductor: straight leads into a fixed-length body of tangent semicircles
-   *  (Falstad's drawCoil, as ported in InductorElm.draw). The leads run all the
-   *  way to the posts, so the terminals stay glued at any orientation. `dir`
-   *  (+1 primary, −1 secondary) mirrors the humps toward the other winding. */
-  private drawCoil(g: Graphics, top: Point, bottom: Point, dir: number): void {
-    const dx = bottom.x - top.x;
-    const dy = bottom.y - top.y;
-    const span = Math.hypot(dx, dy);
-    if (span === 0) return;
-    const ux = dx / span;
-    const uy = dy / span;
-    // Carve the body out of the middle, exactly as calcLeads(32) does for R/L/C.
-    const body = Math.min(COIL_BODY, span);
-    const off = (span - body) / 2;
-    const ax = Math.round(top.x + ux * off);
-    const ay = Math.round(top.y + uy * off);
-    const bx = Math.round(top.x + ux * (off + body));
-    const by = Math.round(top.y + uy * (off + body));
-    g.drawLine(top.x, top.y, ax, ay); // leads
-    g.drawLine(bx, by, bottom.x, bottom.y);
-
-    g.save();
-    g.setLineCap("round");
-    // Local frame along the winding axis. The `dir` factor flips the local y
-    // axis (determinant = dir), which mirrors the humps toward the core.
-    g.transform(ux, uy, -uy * dir, ux * dir, ax, ay);
-    const ctx = g.ctx;
-    const loopCt = Math.ceil(body / 11);
-    for (let loop = 0; loop < loopCt; loop++) {
-      ctx.beginPath();
-      ctx.moveTo((body * loop) / loopCt, 0);
-      ctx.arc((body * (loop + 0.5)) / loopCt, 0, body / (2 * loopCt), Math.PI, Math.PI * 2);
-      ctx.lineTo((body * (loop + 1)) / loopCt, 0);
-      ctx.stroke();
-    }
-    g.restore();
-  }
-
+  /**
+   * Everything is placed from the engine-facing WORLD posts, in a frame with `along`
+   * from the top to the bottom terminal and `across` from the primary to the
+   * secondary. So leads stay glued to the terminals, and coils face each other, for
+   * any rotation, size and direction in which the box was dragged.
+   */
   override draw(g: Graphics): void {
-    // Draw the symbol directly between the engine-facing WORLD posts, in a frame
-    // aligned to each winding's real axis (same idiom as InductorElm.draw). This
-    // keeps coil ends glued to the terminals at every orientation and box size,
-    // instead of reconstructing geometry in a canonical frame and rotating it.
     const p = this.posts;
+    const span = Math.hypot(p[1].x - p[0].x, p[1].y - p[0].y), width = Math.hypot(p[2].x - p[0].x, p[2].y - p[0].y);
+    const u = { x: (p[1].x - p[0].x) / span, y: (p[1].y - p[0].y) / span };
+    const v = { x: (p[2].x - p[0].x) / width, y: (p[2].y - p[0].y) / width };
+    const at = (along: number, across: number): Point =>
+      new Point(p[0].x + u.x * along + v.x * across, p[0].y + u.y * along + v.y * across);
+    const gap = Math.min(COIL_GAP, width), lead = (width - gap) / 2; // lead: from a terminal to its coil
+    const body = Math.min(COIL_BODY, span), start = (span - body) / 2;
+    const humps = Math.ceil(body / 11), r = body / (2 * humps);
+
     this.setBbox(p[0].x, p[0].y, p[3].x, p[3].y, 10);
-    this.color(g);
-    this.drawCoil(g, p[0], p[1], +1); // primary, humps toward center
-    this.drawCoil(g, p[2], p[3], -1); // secondary
-    this.drawCore(g, p);
-    // current animation on each winding
     this.curcount1 = this.updateDotCount(this.currents[0], this.curcount1);
     this.curcount2 = this.updateDotCount(this.currents[1], this.curcount2);
-    this.drawDots(g, p[0], p[1], this.curcount1);
-    this.drawDots(g, p[2], p[3], this.curcount2);
-    // Dot-convention markers ("*") on the (+) reference terminals: primary post 0
-    // and secondary post 2, nudged along the winding axis and inward toward the
-    // core so they sit beside the coil rather than on the post. V1/V2 are measured
-    // dot→undotted, so these show why the reported sign comes out as it does.
-    // Kept upright (drawn in world space) so they stay legible at any orientation.
-    const ax = p[1].x - p[0].x;
-    const ay = p[1].y - p[0].y;
-    const alen = Math.hypot(ax, ay) || 1;
-    const ux = ax / alen;
-    const uy = ay / alen;
-    const px = uy; // perpendicular toward secondary
-    const py = -ux;
-    this.drawRefStar(g, Math.round(p[0].x + ux * 8 + px * 7), Math.round(p[0].y + uy * 8 + py * 7));
-    this.drawRefStar(g, Math.round(p[2].x + ux * 8 - px * 7), Math.round(p[2].y + uy * 8 - py * 7));
-    this.drawPosts(g); // real (rotated) post markers, in world space
-    if (this.byNameplate) this.drawLabel(g, nameplateLabels(this.nameplate).join(" "));
+    const names = this.windingNames();
+    [0, 1].forEach((winding) => {
+      const inward = winding === 0 ? 1 : -1; // toward the other coil
+      const x = winding === 0 ? lead : width - lead;
+      const [top, bottom] = [p[2 * winding], p[2 * winding + 1]];
+      const path = [top, at(0, x), at(span, x), bottom];
+      this.color(g);
+      g.save();
+      g.setLineCap("round");
+      g.drawLineP(top, path[1]);
+      g.drawLineP(path[1], at(start, x));
+      g.drawLineP(at(span - start, x), path[2]);
+      g.drawLineP(path[2], bottom);
+      const o = at(start, x);
+      g.transform(u.x, u.y, -v.x * inward, -v.y * inward, o.x, o.y); // humps go to −y: inward
+      for (let i = 0; i < humps; i++) g.drawArc((2 * i + 1) * r, 0, r, Math.PI, 2 * Math.PI);
+      g.restore();
+      this.drawDotsAlong(g, path, winding === 0 ? this.curcount1 : this.curcount2);
+
+      // Dot convention: V1 and V2 are measured from "*" to the other end. The mark sits
+      // in the corner between the lead and the coil, on the outer side.
+      const mark = at(Math.max(SimElement.MARK_OFFSET, start + 3), x - inward * SimElement.MARK_OFFSET);
+      this.drawRefStar(g, mark.x, mark.y);
+      if (this.selected) {
+        const label = at(span / 2, x - inward * Math.max(span < 40 ? 18 : 11, Math.min(16, lead / 2)));
+        this.color(g);
+        g.setFontSize(12);
+        g.drawString(names[winding], label.x - g.measureWidth(names[winding]) / 2, label.y + 4);
+      }
+    });
+    if (this.hasCore()) {
+      this.color(g);
+      const half = (gap / 2 - r) * 0.42, end = Math.max(0, start - 4);
+      for (const x of [width / 2 - half, width / 2 + half]) g.drawLineP(at(end, x), at(span - end, x));
+    }
+    this.drawPosts(g);
+    if (this.byNameplate) this.drawLabel(g, nameplateLabels(this.nameplate));
   }
 
-  /** Label always horizontal and BELOW the symbol (never over the coils), centred
-   *  on the bounding box regardless of orientation. */
-  protected drawLabel(g: Graphics, label: string): void {
-    const bb = this.boundingBox;
+  /** Horizontal text where no wire leaves the box: above it, or to its right when the
+   *  terminals are at the top and bottom. */
+  protected drawLabel(g: Graphics, lines: string[]): void {
+    const xs = this.posts.map((p) => p.x), ys = this.posts.map((p) => p.y), step = SimElement.valueFontSize + 1;
+    const right = Math.max(...xs), top = Math.min(...ys), beside = this.posts[0].y === this.posts[1].y;
     g.setColor(SimElement.valueColor);
     g.setFontSize(SimElement.valueFontSize);
-    g.drawString(label, bb.x + bb.width / 2 - g.measureWidth(label) / 2, bb.y + bb.height + SimElement.valueFontSize);
+    lines.forEach((line, i) => {
+      if (beside) g.drawString(line, right + 8, (top + Math.max(...ys)) / 2 + 4 + (i - (lines.length - 1) / 2) * step);
+      else g.drawString(line, (Math.min(...xs) + right) / 2 - g.measureWidth(line) / 2, top - 5 - (lines.length - 1 - i) * step);
+    });
   }
 
   // --- editing / info -------------------------------------------------------

@@ -120,12 +120,12 @@ export class IdealTransformerElm extends TransformerElm {
     if (a.length > 2) this.rser = a[2];
   }
 
-  // No physical iron core: the ideal symbol is just the two coils.
-  protected override drawCore(): void {}
-
+  // ATPDraw's ideal transformer: two coils without a core, with n:1 above them.
+  protected override hasCore(): boolean { return false; }
+  protected override windingNames(): [string, string] { return ["P", "S"]; }
   override draw(g: Graphics): void {
     super.draw(g);
-    this.drawLabel(g, "ideal n=" + formatNumber(this.ratio));
+    this.drawLabel(g, [Number(this.ratio.toPrecision(5)) + ":1"]);
   }
 
   override getInfo(): string[] {

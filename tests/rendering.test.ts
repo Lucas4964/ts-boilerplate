@@ -4,6 +4,7 @@ import { GridRenderer } from "../src/ui/GridRenderer";
 import type { GridViewport } from "../src/ui/GridRenderer";
 import { UIManager } from "../src/ui/UIManager";
 import { DEFAULT_DISPLAY_SETTINGS, setDisplaySettings } from "../src/util/format";
+import { ACVoltageElm } from "../src/elements/ACVoltageElm";
 
 function withGlobals(values: Record<string, unknown>, action: () => void): void {
   const previous = Object.fromEntries(Object.keys(values).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
@@ -201,6 +202,29 @@ test("info panel reuses rows and makes no DOM writes or layout reads for unchang
     assert.equal(h.sim.infopanelEl.children[0], originalRows[0]);
     setDisplaySettings(DEFAULT_DISPLAY_SETTINGS, false);
   });
+});
+
+test("the AC sign is one upright period, centred in the circle, whatever the source's orientation", () => {
+  for (const [x2, y2] of [[160, 0], [-160, 0], [0, 160], [0, -160], [160, 160]]) {
+    const source = new ACVoltageElm(0, 0);
+    source.setPosition(0, 0, x2, y2);
+    let circle: number[] = [], xs: number[] = [], ys: number[] = [];
+    const g: any = new Proxy({
+      drawCircle: (...args: number[]) => { circle = args; },
+      drawPolyline: (px: number[], py: number[]) => { xs = px; ys = py; },
+      measureWidth: () => 0,
+    }, { get: (target: any, key) => target[key] ?? (() => undefined) });
+    source.draw(g);
+    const [cx, cy, r] = circle, n = xs.length - 1;
+    assert.ok(xs.every((x, i) => i === 0 || x > xs[i - 1]), "drawn left to right");
+    assert.ok(Math.abs((xs[0] + xs[n]) / 2 - cx) < 1e-9);
+    for (const i of [0, n / 2, n]) assert.ok(Math.abs(ys[i] - cy) < 1e-9, "zero crossings on the axis");
+    assert.ok(ys[n / 4] < cy && ys[(3 * n) / 4] > cy, "positive half first"); // y grows downwards
+    for (let i = 0; i <= n; i++) {
+      assert.ok(Math.abs(ys[i] + ys[n - i] - 2 * cy) < 1e-9, "both halves equal");
+      assert.ok(Math.hypot(xs[i] - cx, ys[i] - cy) < 0.7 * r, "inside the circle");
+    }
+  }
 });
 
 test("panel position follows infobar resize notifications, not the render loop", () => {

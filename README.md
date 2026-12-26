@@ -239,17 +239,26 @@ its influence exceeds the equivalence tolerance, conversion is rejected.
   (semicircle coil) are ported from CircuitJS1. A **remote controlled source**
   draws as a **diamond** on its lead: `+`/`−` (stacked, the `−` a dash across the
   wire) for a voltage output, or a filled arrow toward `out+` for a current
-  output — in the app's own colours (outline only, no fill).
+  output — in the app's own colours (outline only, no fill). The **AC voltage
+  source** carries the IEC alternating-current sign `~`, always upright.
 - **Voltage reference mark:** R/L/C draw a small white **`*`** beside one
-  terminal — the *positive* reference node. The panel shows
+  terminal — the *positive* reference node. It sits next to that terminal's lead,
+  just outside the symbol, on the side opposite to the value. The panel shows
   `Vd = V(* terminal) − V(other)`, so a sign tells you the orientation
   relative to the mark. **Sources** also mark their `+` terminal (so an AC
   source's polarity is visible, not just the DC `+/−` glyphs), and a
   normally-biased source reads a positive voltage. The **transformer** marks
   each winding's reference terminal (primary and secondary), i.e. the classic
-  **dot convention**: `V1`/`V2` are measured `*`→un-`*`, so if a primary `*` is
+  **dot convention** (each mark is in the corner between the lead and the coil):
+  `V1`/`V2` are measured `*`→un-`*`, so if a primary `*` is
   wired to a source's `−` terminal you'll read `V1 = −V_source` (`5 ∠ 180°`) —
   flip the connection (now visible) to read it in phase.
+- **Transformer symbols** follow ATPDraw: two facing coils of fixed size, with the
+  leads coming straight from the terminals. The transformer with an iron core has two
+  lines between the coils; the ideal one has none and shows its ratio `n:1`. The names
+  of the windings (`1`/`2`, or `P`/`S` in the ideal one) appear only while the
+  transformer is selected. Ratio and nameplate data are written above the symbol, or at
+  its right when the terminals are at the top and bottom.
 - **Measurement probes** (no series insertion, no topology change):
   - **V Probe** (1 click): absolute node voltage, `V = V(point) − ground`.
   - **ΔV Probe** (two clicks, point A then B): differential `Vab = V(a) − V(b)`;

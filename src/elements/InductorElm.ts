@@ -105,7 +105,7 @@ export class InductorElm extends SimElement {
     }
     this.doDots(g);
     this.drawValues(g, this.canvasValueText(), hs);
-    this.drawReferenceMark(g);
+    this.drawReferenceMark(g, this.valueSide() < 0 ? 13 : SimElement.MARK_OFFSET); // the humps are on the + side
     this.drawPosts(g);
   }
 

@@ -138,7 +138,7 @@ export class CurrentElm extends SimElement {
     g.drawCircle(center.x, center.y, this.radius());
     this.drawArrow(g);
     this.doDots(g);
-    this.drawReferenceMark(g); // white "*" on the (+) terminal (post 1)
+    this.drawReferenceMark(g, this.radius()); // "*" on the (+) terminal (post 1)
     this.drawPosts(g);
   }
 

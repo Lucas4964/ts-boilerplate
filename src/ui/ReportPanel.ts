@@ -213,13 +213,23 @@ export class ReportPanel {
     if (!this.root || !this.report || this.sim.sim.phasorDirty) return;
     g.setFontSize(12);
     g.setColor("#7ee787");
-    for (const { id, point } of this.report.buses) g.drawString(id, point.x + 5, point.y + 15);
+    const transformers = this.sim.elmList.filter((el) => el.getType().includes("Transformer"));
+    for (const { id, point } of this.report.buses) {
+      // At the right of the terminal, unless a transformer (with its polarity mark) is there.
+      const left = transformers.some((el) => el.boundingBox.x + el.boundingBox.width / 2 > point.x
+        && el.getPostCountPoints().some((p) => p.x === point.x && p.y === point.y));
+      g.drawString(id, left ? point.x - 5 - g.measureWidth(id) : point.x + 5, point.y + 15);
+    }
     for (const [el, id] of this.report.labels) {
       // On the side opposite to the element's own value: below, or to the left if upright.
       const x = (el.x + el.x2) / 2, y = (el.y + el.y2) / 2, width = g.measureWidth(id);
-      if (el.getPostCount() > 2) g.drawString(id, x - width / 2, Math.min(el.y, el.y2) - 16);
+      if (el.getType().includes("Transformer")) { // where the transformer has neither text nor terminals
+        const box = el.boundingBox, upright = el.getPost(0).x === el.getPost(1).x;
+        if (upright) g.drawString(id, box.x + (box.width - width) / 2, box.y + box.height + 6);
+        else g.drawString(id, box.x - width, box.y + box.height / 2 + 4);
+      } else if (el.getPostCount() > 2) g.drawString(id, x - width / 2, Math.min(el.y, el.y2) - 16);
       else if (Math.abs(el.y2 - el.y) > Math.abs(el.x2 - el.x)) g.drawString(id, x - width - 20, y + 4);
-      else g.drawString(id, x - width / 2, y + 24);
+      else g.drawString(id, x - width / 2, el.boundingBox.y + el.boundingBox.height + 14);
     }
     if (this.focus) {
       g.setColor("#00ffff");

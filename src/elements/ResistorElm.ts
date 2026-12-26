@@ -91,7 +91,7 @@ export class ResistorElm extends SimElement {
     }
     this.doDots(g);
     this.drawValues(g, this.canvasValueText(), hs + 2);
-    this.drawReferenceMark(g);
+    this.drawReferenceMark(g, 11);
     this.drawPosts(g);
   }
 

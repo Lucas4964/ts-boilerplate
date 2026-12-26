@@ -114,7 +114,7 @@ export class CapacitorElm extends SimElement {
     g.drawLineP(this.plate2[0], this.plate2[1]);
     this.doDots(g);
     this.drawValues(g, this.canvasValueText(), 15);
-    this.drawReferenceMark(g);
+    this.drawReferenceMark(g, 17);
     this.drawPosts(g);
   }
 
