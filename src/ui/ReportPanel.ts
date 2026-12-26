@@ -230,8 +230,9 @@ export class ReportPanel {
       const x = (el.x + el.x2) / 2, y = (el.y + el.y2) / 2, width = g.measureWidth(id);
       if (isBlock(el)) { // where the block has neither text nor terminals
         const box = el.boundingBox, upright = el.getPost(0).x === el.getPost(1).x;
-        if (upright) g.drawString(id, box.x + (box.width - width) / 2, box.y + box.height + 6);
-        else g.drawString(id, box.x - width, box.y + box.height / 2 + 4);
+        const gap = el instanceof ThreePhaseLoadElm ? 6 : 0; // the box of a load is its outline; a transformer's has a margin
+        if (upright) g.drawString(id, box.x + (box.width - width) / 2, box.y + box.height + 6 + 1.5 * gap);
+        else g.drawString(id, box.x - width - gap, box.y + box.height / 2 + 4);
       } else if (el.getPostCount() > 2) g.drawString(id, x - width / 2, Math.min(el.y, el.y2) - 16);
       else if (Math.abs(el.y2 - el.y) > Math.abs(el.x2 - el.x)) g.drawString(id, x - width - 20, y + 4);
       else g.drawString(id, x - width / 2, el.boundingBox.y + el.boundingBox.height + 14);

@@ -141,6 +141,5 @@ registerElement({
   name: "SeriesRLCElm",
   label: "Series RLC",
   group: "Passive",
-  dumpType: 213,
   ctor: (x, y) => new SeriesRLCElm(x, y),
 });

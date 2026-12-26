@@ -6,6 +6,7 @@ import { SimulationManager } from "../src/core/SimulationManager";
 import type { SimElement } from "../src/elements/SimElement";
 import { Serializer } from "../src/io/Serializer";
 import { getRatingText } from "../src/util/format";
+import { ElementRegistry } from "../src/elements/ElementRegistry";
 import { createImpedanceStudy } from "../src/util/impedanceStudy";
 import { buildReport, reportCSV } from "../src/util/report";
 import { shortCircuit } from "../src/util/shortCircuit";
@@ -136,6 +137,12 @@ test("a load that no source reaches takes no power and leaves the others alone",
     assert.deepEqual(load.powerBranches.map((b: any) => [b.isSupplied, b.isValid]), [[true, true]]);
     near(load.voltsPhasor[0].sub(load.voltsPhasor[1]).mul(load.currentPhasor.conj()).re, 100, 1e-8);
   }
+});
+
+test("every element has a name and a type number of its own", () => {
+  const all = ElementRegistry.list(), numbers = all.flatMap((def) => def.dumpType ?? []);
+  assert.equal(new Set(all.map((def) => def.name)).size, all.length);
+  assert.equal(new Set(numbers).size, numbers.length);
 });
 
 /** Every combination of choices offered by the dialog, each reached through the dialog. */
@@ -442,9 +449,12 @@ test("impedance study: three-phase constant-power loads become R-L-C blocks with
     });
     assert.deepEqual(blocks[0].spec.branch(2), { r: 0, l: 0, c: 0 }); // the phase without power stays open
   }
-  // on a balanced network a load given as a total stays given once for all phases
-  for (const type of ["WyeLoadElm", "DeltaLoadElm"]) {
-    const { elements } = phasor([...feeder(380), ...neutral("solid"), type + " 320 0 0 0 0 0 0 2 1 9000 0.92"]);
+  // On a balanced network a load given as a total stays given once for all phases, also
+  // behind a transformer, whose floating windings leave the phases equal only to 1e-8.
+  const transformer = [0, 1, 2].flatMap((i) => [`ACVoltageElm 0 ${48 * i} 96 ${48 * i} 0 7967.43 60 ${(-2 * Math.PI * i) / 3}`, `GroundElm 0 ${48 * i} 0 ${48 * i + 16} 0`,
+    `WireElm 224 ${48 * i} 320 ${48 * i} 0`]).concat("ThreePhaseTransformerElm 96 0 224 96 0 1 4 0.999 2 1 1 0 1 75000 13800 380 3.5 1.5 2.7 60");
+  for (const type of ["WyeLoadElm", "DeltaLoadElm"]) for (const supply of [feeder(380), transformer]) {
+    const { elements } = phasor([...supply, ...neutral("solid"), type + " 320 0 0 0 0 0 0 2 1 9000 0.92"]);
     assert.match(createImpedanceStudy(elements, 60).elements.at(-1)!.getInfoPhasor().join("\n"), /in each phase/);
   }
   const loose = phasor([...feeder(380), ...neutral("solid"), ALL[0], "DeltaLoadElm 800 0 0 0 0"]).elements;

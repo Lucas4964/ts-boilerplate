@@ -16,6 +16,7 @@ export class UIManager {
   private infoRows: HTMLDivElement[] = [];
   cssWidth = 0;
   cssHeight = 0;
+  private canvasResized = false;
 
   constructor(sim: Simulator) {
     this.sim = sim;
@@ -27,6 +28,10 @@ export class UIManager {
     if (typeof ResizeObserver !== "undefined") {
       const observer = new ResizeObserver(() => this.updateInfoPanelPosition());
       observer.observe(this.sim.infobarEl);
+      // The canvas also changes when the status bar wraps to a second line. Drawn at its old
+      // size it would be stretched, and clicks would miss. Resizing clears it, so the next
+      // frame does it, right before drawing.
+      new ResizeObserver(() => { this.canvasResized = true; }).observe(this.sim.canvas);
     }
     window.addEventListener("resize", () => {
       this.setCanvasSize();
@@ -36,6 +41,7 @@ export class UIManager {
   }
 
   setCanvasSize(): void {
+    this.canvasResized = false;
     const canvas = this.sim.canvas;
     const rect = canvas.getBoundingClientRect();
     this.dpr = window.devicePixelRatio || 1;
@@ -51,6 +57,7 @@ export class UIManager {
     // Schedule first: an error in one frame must not freeze the app for good.
     requestAnimationFrame(this.loop);
     try {
+      if (this.canvasResized) this.setCanvasSize();
       this.updateCircuit();
       this.frameError = "";
     } catch (error) {

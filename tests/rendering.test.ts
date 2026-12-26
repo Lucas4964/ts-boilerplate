@@ -229,22 +229,31 @@ test("the AC sign is one upright period, centred in the circle, whatever the sou
 
 test("panel position follows infobar resize notifications, not the render loop", () => {
   const h = panelHarness();
-  let notify!: () => void;
-  let resize!: () => void;
-  let observed: unknown;
+  let resize!: () => void, frame!: () => void;
+  const observers = new Map<unknown, () => void>();
   withGlobals({
     document: h.document,
-    requestAnimationFrame: () => 0,
+    requestAnimationFrame: (callback: () => void) => { frame = callback; return 0; },
     window: { addEventListener(event: string, callback: () => void) { assert.equal(event, "resize"); resize = callback; } },
     ResizeObserver: class {
-      constructor(callback: () => void) { notify = callback; }
-      observe(node: unknown) { observed = node; }
+      constructor(private callback: () => void) {}
+      observe(node: unknown) { observers.set(node, this.callback); }
     },
   }, () => {
     const ui: any = new UIManager(h.sim);
-    ui.setCanvasSize = () => {};
+    h.sim.canvas = {};
+    let sized = 0;
+    ui.setCanvasSize = () => { sized++; ui.canvasResized = false; };
+    ui.updateCircuit = () => {};
     ui.init();
-    assert.equal(observed, h.sim.infobarEl);
+    const notify = observers.get(h.sim.infobarEl)!;
+    // a status bar of two lines takes height from the canvas, which follows in the next frame, once
+    frame();
+    assert.equal(sized, 1);
+    observers.get(h.sim.canvas)!();
+    assert.equal(sized, 1);
+    frame(); frame();
+    assert.equal(sized, 2);
     assert.equal(h.sim.infopanelEl.style.bottom, "36px");
     for (let i = 0; i < 10; i++) ui.updateInfobar();
     assert.equal(h.heightReads, 1);

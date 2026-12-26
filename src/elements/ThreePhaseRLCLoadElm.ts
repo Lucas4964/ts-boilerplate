@@ -74,13 +74,11 @@ registerElement({
   name: "WyeRLCElm",
   label: "3φ Wye Load (RLC)",
   group: "Passive",
-  dumpType: 214,
   ctor: (x, y) => new ThreePhaseRLCLoadElm(x, y, true),
 });
 registerElement({
   name: "DeltaRLCElm",
   label: "3φ Delta Load (RLC)",
   group: "Passive",
-  dumpType: 215,
   ctor: (x, y) => new ThreePhaseRLCLoadElm(x, y, false),
 });

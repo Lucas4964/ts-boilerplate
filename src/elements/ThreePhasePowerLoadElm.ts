@@ -83,13 +83,11 @@ registerElement({
   name: "WyeLoadElm",
   label: "3φ Wye Load (PQ)",
   group: "Passive",
-  dumpType: 211,
   ctor: (x, y) => new ThreePhasePowerLoadElm(x, y, true),
 });
 registerElement({
   name: "DeltaLoadElm",
   label: "3φ Delta Load (PQ)",
   group: "Passive",
-  dumpType: 212,
   ctor: (x, y) => new ThreePhasePowerLoadElm(x, y, false),
 });
