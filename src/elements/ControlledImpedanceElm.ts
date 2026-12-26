@@ -102,6 +102,9 @@ export class ControlledImpedanceElm extends SimElement {
     super.setPoints();
     this.calcLeads(32);
   }
+  override editOnPlacement(): boolean {
+    return true;
+  }
 
   // Open in transient and while the Newton driver seeds it: not a path to ground.
   override galvanicPairs(): [number, number][] {

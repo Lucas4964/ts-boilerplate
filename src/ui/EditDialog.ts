@@ -7,14 +7,15 @@ import { parseUnit, formatForEdit } from "../util/format";
 export class EditDialog {
   private static current: EditDialog | null = null;
 
-  static open(sim: Simulator, el: SimElement): void {
+  /** `undoSaved`: an undo step already covers this edit (a load just placed). */
+  static open(sim: Simulator, el: SimElement, options: { undoSaved?: boolean; onClose?: () => void } = {}): void {
     EditDialog.current?.cancel();
     sim.mouse.cancelPaste();
     SimElement.analysisMode = sim.sim.analysisMode;
     SimElement.analysisFrequency = sim.sim.analysisFrequency;
     el.beginEdit();
     if (el.getEditInfo(0) === null) return;
-    EditDialog.current = new EditDialog(sim, el);
+    EditDialog.current = new EditDialog(sim, el, options.undoSaved ?? false, options.onClose);
   }
 
   static get isOpen(): boolean { return EditDialog.current !== null; }
@@ -26,9 +27,9 @@ export class EditDialog {
   private changed = new Set<number>();
   private original: { index: number; value: number; unit: number; choice: number; isChoice: boolean }[] = [];
   private restore: (() => void) | null;
-  private undoSaved = false;
+  private openedAt = performance.now();
 
-  private constructor(private sim: Simulator, private el: SimElement) {
+  private constructor(private sim: Simulator, private el: SimElement, private undoSaved: boolean, private onClose?: () => void) {
     this.restore = el.captureEditState();
     for (let index = 0; ; index++) {
       const info = el.getEditInfo(index);
@@ -59,9 +60,14 @@ export class EditDialog {
     buttons.append(cancel, ok);
     box.appendChild(buttons);
     this.overlay.appendChild(box);
-    this.overlay.addEventListener("pointerdown", (e) => { if (e.target === this.overlay) this.cancel(); });
+    this.overlay.addEventListener("pointerdown", (e) => {
+      // The second press of a double click that opened this dialog must not close it.
+      if (e.target === this.overlay && performance.now() - this.openedAt > 400) this.cancel();
+    });
     document.body.appendChild(this.overlay);
-    this.inputs.find((input) => !input.disabled)?.focus();
+    const first = this.inputs.find((input) => !input.disabled);
+    first?.focus();
+    first?.select(); // typing replaces the value
     window.addEventListener("keydown", this.onKey, true);
   }
 
@@ -192,5 +198,6 @@ export class EditDialog {
     window.removeEventListener("keydown", this.onKey, true);
     this.overlay.remove();
     if (EditDialog.current === this) EditDialog.current = null;
+    this.onClose?.();
   }
 }

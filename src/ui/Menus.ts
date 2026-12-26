@@ -1,5 +1,7 @@
 import type { Simulator } from "../core/Simulator";
+import type { AnalysisMode } from "../core/SimulationManager";
 import { ElementRegistry } from "../elements/ElementRegistry";
+import { RESTRICTED_TOOLS, isToolAvailable } from "./toolAvailability";
 import { DEFAULT_DISPLAY_SETTINGS, getDisplaySettings, parseUnit, setDisplaySettings } from "../util/format";
 
 // Names that stay as toolbar buttons (Wire and Ground); everything else moves
@@ -82,12 +84,6 @@ const MENU_BAR: { label: string; items: MenuItem[] }[] = [
     ],
   },
 ];
-
-// DC-only elements have no phasor, so they can't be inserted in phasor mode.
-const DC_ONLY_MODES = ["DCVoltageElm", "DCCurrentElm"];
-// The mirror case: elements defined purely in AC steady state (P/PF are phasor
-// quantities), so they can't be inserted in transient mode.
-const PHASOR_ONLY_MODES = ["ControlledImpedanceElm"];
 
 // Builds the toolbar DOM and keeps button state in sync. Equivalent in spirit
 // to CircuitJS's Menus/composeMainMenu — all actions are routed through the
@@ -205,20 +201,15 @@ export class Menus {
   /** Sync the toolbar to the analysis mode: highlight the active button, enable
    *  the global frequency only in phasor mode, and disable the DC-source button
    *  in phasor mode (a DC source has no phasor — it can't be inserted there). */
-  updateForAnalysisMode(mode: string): void {
+  updateForAnalysisMode(mode: AnalysisMode): void {
     const phasor = mode === "phasor";
     for (const [name, btn] of this.analysisButtons) {
       btn.classList.toggle("active", name === mode);
     }
     this.freqInput.disabled = !phasor;
     this.stepInput.disabled = phasor;
-    // DC-only sources can't be placed in phasor mode; visually disable them.
-    for (const name of DC_ONLY_MODES) {
-      this.modeButtons.get(name)?.classList.toggle("item-disabled", phasor);
-    }
-    // Phasor-only elements are the mirror case: disabled in transient mode.
-    for (const name of PHASOR_ONLY_MODES) {
-      this.modeButtons.get(name)?.classList.toggle("item-disabled", !phasor);
+    for (const name of RESTRICTED_TOOLS) {
+      this.modeButtons.get(name)?.classList.toggle("item-disabled", !isToolAvailable(name, mode));
     }
   }
 

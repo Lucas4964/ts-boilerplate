@@ -175,6 +175,97 @@ test("a double click with a placement tool does not open the editor of what is b
   assert.equal(looked, true);
 });
 
+/** Press a key on the page itself; true if the app took it. */
+function press(sim: any, key: string, more: object = {}): boolean {
+  let taken = false;
+  sim.commands.onKey({ key, target: { closest: () => null }, preventDefault() { taken = true; }, ...more });
+  return taken;
+}
+
+test("Enter and Space repeat the last command, but never one that removes something", () => {
+  for (const key of ["Enter", " "]) {
+    const sim = editor([make("ResistorElm", 32, 32, 96, 32)]);
+    sim.canStudy = true;
+    assert.equal(sim.commands.repeatLabel, null);
+    assert.ok(press(sim, key));
+    assert.equal(sim.mouseMode, "select"); // nothing to repeat yet
+
+    press(sim, "w");
+    assert.equal(sim.mouseMode, "WireElm");
+    assert.equal(sim.commands.repeatLabel, null);
+    press(sim, key); // the tool is already waiting: nothing changes
+    assert.equal(sim.mouseMode, "WireElm");
+    sim.pointer("onDown", 160, 160); sim.pointer("onUp", 160, 160);
+    press(sim, key); // gives up the wire, without starting another
+    assert.equal(sim.mouseMode, "select"); assert.equal(sim.elmList.length, 1);
+    assert.equal(sim.commands.repeatLabel, "Wire");
+    press(sim, key, { repeat: true });
+    assert.equal(sim.mouseMode, "select");
+    press(sim, key);
+    assert.equal(sim.mouseMode, "WireElm");
+    sim.setMouseMode("select");
+
+    for (const command of ["delete", "undo", "redo", "zoom-in", "mode:select", "toggle-run", "analysis:phasor"]) {
+      try { sim.commands.perform(command); } catch { /* needs parts of the app that are not here */ }
+      assert.equal(sim.commands.lastCommand, "mode:WireElm", command);
+    }
+    // a DC source cannot be repeated once the analysis is phasor
+    sim.sim.analysisMode = "transient"; sim.commands.perform("mode:DCVoltageElm"); sim.setMouseMode("select");
+    sim.sim.analysisMode = "phasor"; press(sim, key);
+    assert.equal(sim.mouseMode, "select");
+    // rotating: again on what is selected now
+    sim.elmList = [make("ResistorElm", 32, 32, 96, 32)]; sim.elmList[0].selected = true;
+    sim.commands.perform("rotate:cw"); press(sim, key);
+    assert.deepEqual([sim.elmList[0].x, sim.elmList[0].x2], [96, 32]);
+    sim.elmList[0].selected = false; const still = sim.commands.documentText(); press(sim, key);
+    assert.equal(sim.commands.documentText(), still);
+    // a button reached with the keyboard keeps its own Enter and Space
+    assert.equal(press(sim, key, { target: { closest: (s: string) => (s === "button" ? {} : null) } }), false);
+  }
+});
+
+test("P runs and pauses, and holding it is one press", () => {
+  const sim = editor([]);
+  sim.simRunning = true; sim.setSimRunning = (r: boolean) => { sim.simRunning = r; };
+  press(sim, "p"); press(sim, "p", { repeat: true });
+  assert.equal(sim.simRunning, false);
+  press(sim, "P");
+  assert.equal(sim.simRunning, true);
+});
+
+test("each load opens its editor when placed and starts from the last one, as one undo step", () => {
+  const sim = editor([]);
+  sim.sim.analysisMode = "phasor";
+  const edited: any[] = [];
+  sim.mouse.editPlacedLoad = (el: any) => { sim.commands.lastLoads.remember(el); edited.push(el); };
+  press(sim, "r"); sim.pointer("onDown", 400, 400); sim.pointer("onUp", 400, 400);
+  assert.equal(edited.length, 0); // only loads
+  press(sim, "q");
+  sim.pointer("onDown", 160, 160); sim.pointer("onMove", 160, 256); sim.pointer("onUp", 160, 256);
+  assert.equal(edited.length, 1);
+  edited[0].setEditValue(1, 7500); edited[0].setEditValue(2, 0.8);
+
+  press(sim, "Enter"); // the next load, at the pointer
+  const steps = sim.commands.undoStack.length;
+  sim.pointer("onMove", 320, 160);
+  assert.equal(sim.elmList.length, 2);
+  sim.pointer("onDown", 336, 176); sim.pointer("onUp", 336, 176);
+  assert.equal(sim.elmList.length, 3);
+  const second = sim.elmList[2];
+  assert.equal(edited[1], second);
+  assert.deepEqual([second.x, second.y, second.x2, second.y2], [336, 176, 336, 272]);
+  assert.deepEqual([second.power, second.powerFactor], [7500, 0.8]);
+  assert.equal(sim.commands.undoStack.length, steps + 1);
+
+  second.setEditValue(1, 9000); sim.commands.lastLoads.remember(second);
+  sim.commands.perform("undo"); // placing and filling in
+  assert.equal(sim.elmList.length, 2);
+  press(sim, "Enter"); sim.pointer("onDown", 480, 176); // still knows the last values
+  assert.equal(sim.elmList[2].power, 9000);
+  press(sim, "q"); sim.pointer("onDown", 640, 176); sim.pointer("onUp", 640, 176); // from the menu: default size
+  assert.deepEqual([sim.elmList[3].power, sim.elmList[3].x2 - sim.elmList[3].x, sim.elmList[3].y2 - sim.elmList[3].y], [9000, 64, 0]);
+});
+
 test("a decimal comma is accepted; anything ambiguous is refused", () => {
   assert.equal(parseUnit("4,7k"), 4700);
   assert.equal(parseUnit("0,92"), 0.92);

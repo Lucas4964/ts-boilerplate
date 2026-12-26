@@ -137,7 +137,7 @@ function panelHarness() {
   const sim: any = {
     infobarEl: new Node(), infopanelEl: new Node(),
     sim: { analysisMode: "phasor", analysisFrequency: 60, stopMessage: null, time: 0, badConnections: [] },
-    mouse: {}, scale: 1, elmList: [], mouseMode: "select", simRunning: false,
+    mouse: {}, commands: { repeatLabel: null }, scale: 1, elmList: [], mouseMode: "select", simRunning: false,
     getSelected: () => selected, operatingFrequency: () => 0,
   };
   return {

@@ -183,8 +183,10 @@ export class UIManager {
           ? `phasor    f = ${getUnitText(s.sim.analysisFrequency, "Hz")}`
           : `t = ${getUnitText(s.sim.time, "s")}    ${s.simRunning ? "running" : "paused"}` +
             (s.sim.timeStep < s.sim.maxTimeStep ? `    Δt = ${getUnitText(s.sim.timeStep, "s")} (limited by source frequency)` : "");
+      const repeat = s.commands.repeatLabel;
       text =
-        `${left}    elements: ${s.elmList.length}    mode: ${s.mouseMode}    zoom: ${zoom}%` + this.circuitNotices();
+        `${left}    elements: ${s.elmList.length}    mode: ${s.mouseMode}    zoom: ${zoom}%`
+        + (repeat ? `    Enter/Space: repeat ${repeat}` : "") + this.circuitNotices();
     }
     if (s.infobarEl.textContent !== text) s.infobarEl.textContent = text;
     this.updateInfoPanel();

@@ -396,6 +396,13 @@ export abstract class SimElement {
     return this.getPostCount() >= 2;
   }
 
+  /** Loads open their editor as soon as they are placed, starting from the values of the last one. */
+  editOnPlacement(): boolean {
+    return false;
+  }
+  /** Back to the upright position, for box-shaped parts that keep an orientation. */
+  resetOrientation(): void {}
+
   /**
    * Endpoint offset applied when the element is created with a plain click
    * (no drag-out), so it gets a sensible default size instead of vanishing.

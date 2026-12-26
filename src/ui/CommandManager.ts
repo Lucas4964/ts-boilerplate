@@ -5,6 +5,9 @@ import { CircuitTextDialog } from "./CircuitTextDialog";
 import { SeriesRLDialog } from "./SeriesRLDialog";
 import { ShortCircuitDialog } from "./ShortCircuitDialog";
 import { isDialogOpen } from "./dialogs";
+import { LastLoads } from "./LastLoads";
+import { isToolAvailable } from "./toolAvailability";
+import { ElementRegistry } from "../elements/ElementRegistry";
 import { createSeriesRL } from "../util/seriesRL";
 import type { SeriesRLSettings } from "../util/seriesRL";
 import type { CircuitDocument, CircuitMetadata } from "../io/Serializer";
@@ -23,6 +26,8 @@ export class CommandManager {
   private redoStack: string[] = [];
   private clipboard = new ElementClipboard();
   private seriesRLSettings: SeriesRLSettings | null = null;
+  readonly lastLoads = new LastLoads();
+  private lastCommand: string | null = null; // what Enter and Space repeat
 
   get canPaste(): boolean { return this.clipboard.hasContent; }
   get canUndo(): boolean { return this.undoStack.length > 0; }
@@ -45,10 +50,49 @@ export class CommandManager {
 
   init(): void {
     window.addEventListener("keydown", (e) => this.onKey(e));
+    // A button clicked with the mouse would keep the focus and take the next Enter or Space.
+    document.addEventListener("click", (e) => {
+      if (e.detail > 0) (e.target as Element).closest("button")?.blur();
+    }, true);
+  }
+
+  /**
+   * Whether a command can run now and is worth repeating with Enter or Space. Those
+   * that remove or restore things are left out: they should never happen by habit.
+   */
+  private isRepeatable(cmd: string): boolean {
+    if (cmd.startsWith("mode:")) return cmd !== "mode:select" && isToolAvailable(cmd.slice(5), this.sim.sim.analysisMode);
+    if (cmd.startsWith("rotate:")) return this.canCopy;
+    if (cmd.startsWith("short-circuit:")) return this.canStudyPhasor;
+    return cmd === "create:series-rl" || (cmd === "paste" && this.canPaste);
+  }
+
+  /** Name of the command that Enter and Space would repeat now, if any. */
+  get repeatLabel(): string | null {
+    const cmd = this.lastCommand;
+    if (cmd === null || this.sim.mouse.isBusy || !this.isRepeatable(cmd)) return null;
+    if (cmd.startsWith("mode:")) return ElementRegistry.getLabel(cmd.slice(5));
+    return cmd.startsWith("rotate:") ? "Rotate" : cmd.startsWith("short-circuit:") ? "Short Circuit"
+      : cmd === "paste" ? "Paste" : "Series R-L Section";
+  }
+
+  /** Enter and Space, as in AutoCAD: give up a half-drawn wire, or repeat the last command. */
+  private enter(): void {
+    const { mouse } = this.sim;
+    if (mouse.isPlacingSecondEnd) {
+      this.sim.setMouseMode("select");
+      return;
+    }
+    if (mouse.isBusy || this.lastCommand === null || !this.isRepeatable(this.lastCommand)) return;
+    const load = this.lastCommand.startsWith("mode:") ? this.lastLoads.copy(this.lastCommand.slice(5), this.sim.elmList) : null;
+    // A load comes back as a copy at the pointer: same size and position, and values to edit.
+    if (load) mouse.startPlacement([load], ([placed]) => mouse.editPlacedLoad(placed));
+    else this.perform(this.lastCommand);
   }
 
   perform(cmd: string): void {
     if (isDialogOpen()) return;
+    if (this.isRepeatable(cmd)) this.lastCommand = cmd;
     if (cmd === "analysis:impedance-study") {
       if (this.canCreateImpedanceStudy) this.createStudy();
       return;
@@ -93,10 +137,7 @@ export class CommandManager {
     else if (cmd === "reset-view") this.sim.resetView();
     else if (cmd === "analysis:transient" || cmd === "analysis:phasor") {
       this.sim.sim.setAnalysisMode(cmd.slice(9) as "transient" | "phasor");
-      // DC-only sources can't be inserted in phasor mode — drop that tool if active.
-      if (this.sim.sim.analysisMode === "phasor" && CommandManager.DC_ONLY_MODES.has(this.sim.mouseMode)) {
-        this.sim.setMouseMode("select");
-      }
+      this.dropUnavailableTool();
       this.sim.menus.updateForAnalysisMode(this.sim.sim.analysisMode);
     } else if (cmd === "analysis:match-frequencies") {
       this.pushUndo();
@@ -195,14 +236,15 @@ export class CommandManager {
       this.sim.sim.setAnalysisMode(document.metadata.mode);
       this.sim.sim.setAnalysisFrequency(document.metadata.frequency);
       this.sim.sim.setMaxTimeStep(document.metadata.timeStep ?? SimulationManager.DEFAULT_TIME_STEP);
-      if ((document.metadata.mode === "phasor" && CommandManager.DC_ONLY_MODES.has(this.sim.mouseMode))
-        || (document.metadata.mode === "transient" && this.sim.mouseMode === "ControlledImpedanceElm")) {
-        this.sim.setMouseMode("select");
-      }
+      this.dropUnavailableTool();
       this.sim.menus.syncAnalysisSettings();
     }
     this.sim.clearSelection();
     this.sim.needAnalyze();
+  }
+
+  private dropUnavailableTool(): void {
+    if (!isToolAvailable(this.sim.mouseMode, this.sim.sim.analysisMode)) this.sim.setMouseMode("select");
   }
 
   private createStudy(): void {
@@ -232,10 +274,8 @@ export class CommandManager {
     g: "GroundElm",
     v: "DCVoltageElm",
     a: "AmmeterElm",
+    q: "ControlledImpedanceElm",
   };
-
-  // DC-only sources have no phasor, so they can't be inserted in phasor mode.
-  private static readonly DC_ONLY_MODES = new Set(["DCVoltageElm", "DCCurrentElm"]);
 
   private onKey(e: KeyboardEvent): void {
     // ignore keys while typing in an input (e.g. the speed slider has focus)
@@ -253,11 +293,15 @@ export class CommandManager {
     if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.length === 1) {
       const tool = CommandManager.TOOL_KEYS[e.key.toLowerCase()];
       if (tool) {
-        // A DC-only source can't be inserted in phasor mode — ignore its key there.
-        if (!(CommandManager.DC_ONLY_MODES.has(tool) && this.sim.sim.analysisMode === "phasor")) {
+        if (isToolAvailable(tool, this.sim.sim.analysisMode)) {
           this.perform("mode:" + tool);
           e.preventDefault();
         }
+        return;
+      }
+      if (e.key.toLowerCase() === "p") {
+        if (!e.repeat) this.perform("toggle-run");
+        e.preventDefault();
         return;
       }
     }
@@ -265,8 +309,9 @@ export class CommandManager {
     if (e.key === "Delete" || e.key === "Backspace") {
       this.perform("delete");
       e.preventDefault();
-    } else if (e.key === " ") {
-      this.perform("toggle-run");
+    } else if (e.key === "Enter" || e.key === " ") {
+      if (target?.closest("button")) return; // reached with the keyboard: press it
+      if (!e.repeat) this.enter(); // holding the key is one press
       e.preventDefault();
     } else if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === "z" || e.key.toLowerCase() === "y")) {
       this.perform(e.key.toLowerCase() === "y" || e.shiftKey ? "redo" : "undo");

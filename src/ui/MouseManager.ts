@@ -25,16 +25,20 @@ export class MouseManager {
   private lastPointer: { x: number; y: number } | null = null;
   private rightClickStart: { x: number; y: number } | null = null;
 
+  private onPlaced: ((elements: SimElement[]) => void) | null = null;
+
   startPaste(elements: SimElement[]): void {
     this.startPlacement(elements);
   }
 
-  startPlacement(elements: SimElement[]): void {
+  /** Attach new elements to the pointer until a click places them. */
+  startPlacement(elements: SimElement[], onPlaced: ((elements: SimElement[]) => void) | null = null): void {
     this.cancelControlPick();
     this.sim.setMouseMode("select");
     if (!elements.length) return;
     for (const el of elements) el.selected = true;
     this.pastePreview = elements;
+    this.onPlaced = onPlaced;
     const minX = Math.min(...elements.map((el) => Math.min(el.x, el.x2)));
     const minY = Math.min(...elements.map((el) => Math.min(el.y, el.y2)));
     this.pasteAnchor = { x: this.sim.snap(minX), y: this.sim.snap(minY) };
@@ -58,9 +62,18 @@ export class MouseManager {
     if (!this.pastePreview.length) return;
     this.sim.commands.pushUndo();
     this.sim.clearSelection();
-    this.sim.elmList.push(...this.pastePreview);
+    const placed = this.pastePreview;
+    this.sim.elmList.push(...placed);
     this.pastePreview = [];
     this.sim.needAnalyze();
+    this.onPlaced?.(placed);
+  }
+
+  /** A load was just placed: let the user fill it in, in the same undo step. */
+  editPlacedLoad(el: SimElement): void {
+    this.sim.commands.lastLoads.remember(el);
+    // After this pointer event, whose default action would take the focus back.
+    setTimeout(() => EditDialog.open(this.sim, el, { undoSaved: true, onClose: () => this.sim.commands.lastLoads.remember(el) }));
   }
   private sim: Simulator;
   private get dialogOpen(): boolean {
@@ -83,6 +96,12 @@ export class MouseManager {
   private pressedAt = { x: 0, y: 0 }; // where the pointer went down, in screen pixels
   private placedOnLastPress = false;
   get isPlacingSecondEnd(): boolean { return this.twoClickPending !== null; }
+  /** Whether a tool, a placement, a pick or a drag is going on. */
+  get isBusy(): boolean {
+    return this.sim.mouseMode !== "select" || this.pastePreview.length > 0 || this.draggingNew !== null || this.twoClickPending !== null
+      || this.pickingFor !== null || this.pointPick !== null || this.movingElement !== null || this.movingHandle !== null
+      || this.selStart !== null || this.panning;
+  }
   // Rubber-band area selection: drag start (world) + the current rect (world).
   private selStart: { x: number; y: number } | null = null;
   selectionRect: Rectangle | null = null;
@@ -132,7 +151,11 @@ export class MouseManager {
     const c = this.sim.canvas;
     c.addEventListener("pointerdown", (e) => this.onDown(e));
     c.addEventListener("pointermove", (e) => this.onMove(e));
-    c.addEventListener("pointerleave", () => { this.lastPointer = null; });
+    // On the window, so that the position is known when a dialog over the canvas closes.
+    window.addEventListener("pointermove", (e) => {
+      const rect = c.getBoundingClientRect(), s = this.screenPos(e);
+      this.lastPointer = s.x >= 0 && s.y >= 0 && s.x <= rect.width && s.y <= rect.height ? s : null;
+    });
     c.addEventListener("pointerup", (e) => this.onUp(e));
     c.addEventListener("dblclick", (e) => this.onDoubleClick(e));
     c.addEventListener("wheel", (e) => this.onWheel(e), { passive: false });
@@ -292,6 +315,7 @@ export class MouseManager {
     }
     const el = ElementRegistry.createByName(this.sim.mouseMode, gx, gy);
     if (!el) return;
+    if (el.editOnPlacement()) this.sim.commands.lastLoads.applyTo(el, this.sim.elmList);
     // A wire or probe may still be given up, so its undo step waits until it is placed.
     this.undoBeforePlacing = this.sim.commands.documentText();
     if (!el.isWire() && !el.usesTwoClickPlacement()) this.sim.commands.pushUndo(this.undoBeforePlacing);
@@ -423,6 +447,7 @@ export class MouseManager {
           placed.drag(placed.x + o.dx, placed.y + o.dy);
         }
         this.sim.setMouseMode("select"); // one element at a time, wires included
+        if (placed.editOnPlacement()) this.editPlacedLoad(placed);
       }
       this.sim.needAnalyze();
     }
