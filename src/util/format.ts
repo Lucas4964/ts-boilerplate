@@ -68,6 +68,13 @@ export function getShortUnitText(v: number, unit: string): string {
   return unitText(v, unit, "");
 }
 
+/** A given value as on a nameplate, "13.8kV": no more digits than it has, up to five. It
+ *  fits in a block whatever the decimal places chosen for results. */
+export function getRatingText(v: number, unit: string): string {
+  const step = v === 0 ? 0 : Math.max(-4, Math.min(3, Math.floor(Math.log10(Math.abs(Number(v.toPrecision(5)))) / 3)));
+  return Number((v / 10 ** (3 * step)).toPrecision(5)) + "pnµm kMG"[step + 4].trim() + unit;
+}
+
 /**
  * Format a complex quantity in polar form for the info panel:
  *   "<magnitude> <unit> ∠ <angle>°"

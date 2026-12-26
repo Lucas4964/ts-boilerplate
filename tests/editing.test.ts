@@ -38,7 +38,7 @@ function editor(elements: SimElement[]): any {
 }
 
 test("rotating a group keeps every terminal of box-shaped parts on its wire", () => {
-  for (const type of ["TransformerElm", "IdealTransformerElm", "ThreePhaseTransformerElm", "VCVSElm", "WyeLoadElm", "DeltaLoadElm"]) {
+  for (const type of ["TransformerElm", "IdealTransformerElm", "ThreePhaseTransformerElm", "VCVSElm", "WyeLoadElm", "DeltaLoadElm", "WyeRLCElm", "DeltaRLCElm"]) {
     for (let w = 2; w <= 10; w++) for (let h = 2; h <= 10; h++) for (const direction of ["cw", "ccw", "180"]) {
       const block = make(type, 320, 160, 320 + w * 16, 160 + h * 16);
       if (type === "VCVSElm") { block.setRemote(false); block.setPoints(); }

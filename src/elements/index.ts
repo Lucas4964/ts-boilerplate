@@ -11,6 +11,8 @@ import "./IdealTransformerElm";
 import "./ThreePhaseTransformerElm";
 import "./ControlledImpedanceElm";
 import "./ThreePhasePowerLoadElm";
+import "./SeriesRLCElm";
+import "./ThreePhaseRLCLoadElm";
 import "./DCVoltageElm";
 import "./ACVoltageElm";
 import "./DCCurrentElm";

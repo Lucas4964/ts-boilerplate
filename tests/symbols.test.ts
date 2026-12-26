@@ -62,10 +62,14 @@ function assertClear(mark: P, d: Drawing, label: string): void {
 
 test("the polarity mark is beside the positive terminal and clear of symbol and text, at any size and angle", () => {
   const types = ["ResistorElm", "InductorElm", "CapacitorElm", "ControlledImpedanceElm", "OpenCircuitElm", "ACVoltageElm", "DCVoltageElm",
-    "ACCurrentElm", "DCCurrentElm", "VCVSElm", "CCCSElm"];
-  for (const type of types) for (const length of [32, 48, 64, 96, 160]) {
+    "ACCurrentElm", "DCCurrentElm", "VCVSElm", "CCCSElm",
+    ...["10 0.01 1e-4", "10 0.01 0", "0 0.01 1e-4", "10 0 1e-4", "10 0 0", "0 0.01 0", "0 0 1e-4", "0 0 0"].map((v) => "SeriesRLCElm 0 0 0 " + v)];
+  for (const name of types) for (const length of [32, 48, 64, 96, 160]) {
+    const [type, ...attributes] = name.split(" ");
     for (const [ux, uy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]]) {
-      const el = make(type, ux * length, uy * length), d = record(el), label = `${type} ${ux * length},${uy * length}`;
+      const el = make(type, ux * length, uy * length), label = `${name} ${ux * length},${uy * length}`;
+      if (attributes.length) el.applyDumpAttributes(attributes.map(Number));
+      const d = record(el);
       assert.equal(d.marks.length, 1, label);
       assertClear(d.marks[0], d, label);
       const [plus, minus] = [el.getReferenceNode(), 1 - el.getReferenceNode()].map((n) => el.getPost(n));
@@ -109,11 +113,15 @@ test("transformers: marks on the dotted ends, coils joined to the terminals, win
 });
 
 test("three-phase loads: terminals joined, letters by them and texts inside the body, clear of each other", () => {
-  for (const type of ["WyeLoadElm", "DeltaLoadElm"]) for (const [w, h] of [[0, 0], [16, 16], [160, 96], [128, 160], [240, 240], [-64, -64]]) {
-    for (const orientation of [0, 1, 2, 3]) for (const perPhase of [false, true]) {
-      const el = make(type, w, h, { orientation }), label = `${type} ${w}x${h} at ${orientation * 90}`;
-      if (perPhase) el.setEditChoice(0, 1);
-      const d = record(el), wye = type === "WyeLoadElm";
+  // the longest texts of each kind: a total, per phase, R L C, reactances, and a rated power
+  const forms = { PQ: ["0 0 1 123456 0.9234", "1 1 1 1e5 -1e5 1e5 -1e5 1e5 -1e5"],
+    RLC: ["0 0 0 123.456 0.123456 1.23456e-4", "0 0 1 123.456 0.123456 1.23456e-4", "0 1 0 1 0 0 0 0 0 0 0 1", "0 0 0 0 0 0", "1 13800 60 0 1 1 123456 -123456"] };
+  for (const type of ["WyeLoadElm", "DeltaLoadElm", "WyeRLCElm", "DeltaRLCElm"]) for (const [w, h] of [[0, 0], [16, 16], [160, 96], [128, 160], [240, 240], [-64, -64]]) {
+    for (const orientation of [0, 1, 2, 3]) for (const form of forms[type.endsWith("LoadElm") ? "PQ" : "RLC"]) {
+      const el = make(type, w, h), label = `${type} ${w}x${h} at ${orientation * 90} (${form})`;
+      el.applyDumpAttributes([orientation, ...form.split(" ").map(Number)]);
+      el.setPoints();
+      const d = record(el), wye = type.startsWith("Wye");
       const posts: P[] = el.getPostCountPoints().map((p) => [p.x, p.y]);
       assert.equal(posts.length, wye ? 4 : 3);
       for (const p of posts) {
@@ -125,7 +133,7 @@ test("three-phase loads: terminals joined, letters by them and texts inside the 
         const t = d.texts.find((x) => x.text === letter)!;
         assert.ok(distance(center(t), posts[n]) < 36, `${label}: ${letter} away from its terminal`);
       });
-      assert.equal(d.texts.length, posts.length + 1 + (perPhase ? 3 : 2));
+      assert.equal(d.texts.length, posts.length + 1 + el.valueLabels().length);
       // Strokes only leave clear every text: neither the box, nor the leads, nor the Y or Δ cross one.
       for (const t of d.texts) {
         assert.ok(!d.strokes.some(([x, y]) => x > t.x - 1 && x < t.x + t.w + 1 && y > t.y - 1 && y < t.y + t.h + 1), `${label}: "${t.text}" crossed`);

@@ -5,6 +5,7 @@ import { Complex } from "../src/core/Complex";
 import { SimulationManager } from "../src/core/SimulationManager";
 import type { SimElement } from "../src/elements/SimElement";
 import { Serializer } from "../src/io/Serializer";
+import { getRatingText } from "../src/util/format";
 
 type AnyElm = SimElement & Record<string, any>;
 const near = (actual: number, expected: number, relative = 1e-9, label = ""): void =>
@@ -186,4 +187,166 @@ test("S + PF keeps the typed kVA; one phase may be empty; mixed phases stay in P
   assert.deepEqual([0, 1, 2].map((i) => Math.round(load.power.phase(i).p)), [5000, 0, 4000]);
   near(load.power.phase(2).q, 2000);
   assert.equal(load.validateParameters(), null);
+});
+
+// --- series R-L-C ---------------------------------------------------------------
+
+function transient(lines: string[], step: number): { engine: SimulationManager; elements: AnyElm[] } {
+  const elements = Serializer.load(lines.join("\n")) as AnyElm[], engine = new SimulationManager();
+  engine.maxTimeStep = step;
+  engine.stepsPerFrame = 1;
+  engine.analyzeCircuit(elements);
+  engine.stampCircuit();
+  return { engine, elements };
+}
+/** R, L and C as separate elements in series between two points; the ones that are 0 are left out. */
+function separate([a, b]: number[][], [r, l, c]: number[], x: number): string[] {
+  const parts = [r > 0 && `ResistorElm|0 ${r}`, l > 0 && `InductorElm|0 ${l}`, c > 0 && `CapacitorElm|0 ${c}`].filter((p) => p) as string[];
+  const at = (i: number): number[] => (i === 0 ? a : i === parts.length ? b : [x, 400 + 48 * i]);
+  return parts.map((p, i) => p.replace("|", ` ${at(i).join(" ")} ${at(i + 1).join(" ")} `));
+}
+const BRANCHES: Record<string, number[][]> = {
+  "R-L-C": [[8, 0.03, 4e-4], [8, 0.03, 4e-4], [8, 0.03, 4e-4]],
+  "each phase different": [[5, 0, 0], [3, 0.02, 0], [2, 0, 3e-4]],
+  "L-C, L alone and C alone": [[0, 0.03, 1e-4], [0, 0.05, 0], [0, 0, 5e-5]],
+  "one phase open": [[0, 0, 0], [6, 0.01, 0], [6, 0.01, 2e-4]],
+};
+
+test("three-phase RLC loads equal separate R, L and C in both modes", () => {
+  for (const wye of [true, false]) for (const [name, rlc] of Object.entries(BRANCHES)) for (const n of wye ? ["solid", "impedance", "open"] as const : ["open"] as const) {
+    const label = `${wye ? "wye" : "delta"} ${name}, N ${n}`, network = [...feeder(380, 0.05, 1e-3, 0.9), ...neutral(n)];
+    const block = `${wye ? "WyeRLCElm" : "DeltaRLCElm"} 320 0 0 0 0 0 0 1 0 ${rlc.flat().join(" ")}`;
+    // An ammeter in each line reads what the parts draw together, whatever is inside.
+    const meters = [0, 1, 2].map((i) => `AmmeterElm 320 ${48 * i} 640 ${48 * i} 0`);
+    const parts = rlc.flatMap((values, i) => separate([[640, 48 * i], wye ? POSTS[3] : [640, 48 * ((i + 1) % 3)]], values, 720 + 48 * i));
+    const compare = (whole: AnyElm[], split: AnyElm[], relative: number, volts: "volts" | "voltsPhasor"): void => {
+      const load = whole.at(-1)!, at = network.length, phasorMode = volts === "voltsPhasor";
+      for (let i = 0; i < 3; i++) {
+        const [got, expected, scale] = phasorMode
+          ? [load.getPostCurrentPhasor(i), split[at + i].currentPhasor, 100]
+          : [new Complex(load.getPostCurrent(i)), new Complex(split[at + i].current), 100];
+        nearC(got, expected, scale, `${label}, ${volts}: line ${i}`, relative);
+        const v = (x: any): Complex => (phasorMode ? x : new Complex(x));
+        nearC(v(load[volts][i]), v(split[at + i][volts][0]), 220, `${label}, ${volts}: voltage ${i}`, relative);
+      }
+    };
+    compare(phasor([...network, block]).elements, phasor([...network, ...meters, ...parts]).elements, 1e-6, "voltsPhasor");
+    // A coil opened by a floating star point has only GMIN across it: skip that numerical case in transient.
+    if (n === "open" && wye) continue;
+    const a = transient([...network, block], 2e-5), b = transient([...network, ...meters, ...parts], 2e-5);
+    for (let k = 0; k < 1500; k++) {
+      a.engine.runCircuit(); b.engine.runCircuit();
+      if (k % 100 === 3) compare(a.elements, b.elements, 1e-5, "volts");
+    }
+    assert.equal(a.engine.stopMessage, null, label);
+  }
+});
+
+test("series RLC: the step response follows the exact solution", () => {
+  const V = 100, h = 2e-6;
+  const cases: [string, number[], (t: number) => number][] = [
+    ["R-L", [10, 0.01, 0], (t) => (V / 10) * (1 - Math.exp((-t * 10) / 0.01))],
+    ["R-C", [10, 0, 1e-4], (t) => (V / 10) * Math.exp(-t / 1e-3)],
+    ["R-L-C", [4, 0.01, 1e-4], (t) => { const s = 4 / 0.02, w = Math.sqrt(1 / (0.01 * 1e-4) - s * s); return (V / (w * 0.01)) * Math.exp(-s * t) * Math.sin(w * t); }],
+    ["L-C", [0, 0.01, 1e-4], (t) => V * Math.sqrt(1e-4 / 0.01) * Math.sin(t / Math.sqrt(0.01 * 1e-4))],
+    ["R", [10, 0, 0], () => V / 10],
+  ];
+  for (const [name, rlc, exact] of cases) {
+    const { engine, elements } = transient([`DCVoltageElm 0 0 96 0 0 ${V}`, "GroundElm 0 0 0 32 0", "GroundElm 192 0 192 32 0", `SeriesRLCElm 96 0 192 0 0 0 0 0 ${rlc.join(" ")}`], h);
+    for (let k = 0; k < 5000; k++) {
+      engine.runCircuit();
+      const error = Math.abs(elements[3].current - exact(engine.time));
+      assert.ok(error < 0.012, `${name}: error ${error} A at ${engine.time}`); // 0.1% of the largest current
+    }
+  }
+});
+
+test("series RLC: the transient settles into the phasor solution", () => {
+  for (const type of ["WyeRLCElm", "DeltaRLCElm"]) {
+    const lines = [...feeder(380, 0.1, 1e-3, 0.95), ...neutral("impedance"), `${type} 320 0 0 0 0 0 0 1 0 8 0.03 4e-4 5 0.01 0 6 0.02 8e-4`];
+    const steady = phasor(lines).elements.at(-1)!, { engine, elements } = transient(lines, 1e-5), w = 2 * Math.PI * 60;
+    for (let k = 0; k < 25000; k++) {
+      engine.runCircuit();
+      if (k < 24000 || k % 37) continue;
+      for (let i = 0; i < steady.getPostCount(); i++) {
+        const I = steady.getPostCurrentPhasor(i), expected = Math.SQRT2 * (I.re * Math.cos(w * engine.time) - I.im * Math.sin(w * engine.time));
+        assert.ok(Math.abs(elements.at(-1)!.getPostCurrent(i) - expected) < 0.01, `${type} terminal ${i}: ${elements.at(-1)!.getPostCurrent(i)} instead of ${expected}`);
+      }
+    }
+  }
+});
+
+test("an RLC load given by its rated power takes it at the rated voltage, and in proportion to V² otherwise", () => {
+  const source = (line: number): string[] => [0, 1, 2].flatMap((i) => [
+    `ACVoltageElm 0 ${48 * i} 320 ${48 * i} 0 ${line / Math.sqrt(3)} 60 ${(-2 * Math.PI * i) / 3}`, `GroundElm 0 ${48 * i} 0 ${48 * i + 16} 0`]);
+  // 45 kVA at PF 0.92; a 50 kvar capacitor bank; 30 kW + 10 kvar unevenly shared
+  const forms: [string, Complex][] = [["0 2 1 45000 0.92", new Complex(41400, 45000 * Math.sqrt(1 - 0.92 ** 2))], ["0 1 1 0 -50000", new Complex(0, -50000)],
+    ["1 1 1 20000 5000 10000 0 0 5000", new Complex(30000, 10000)]];
+  for (const type of ["WyeRLCElm", "DeltaRLCElm"]) for (const [form, s] of forms) for (const level of [1, 0.5]) {
+    const { elements } = phasor([...source(380 * level), ...neutral("solid"), `${type} 320 0 0 0 0 0 1 380 60 ${form}`]), load = elements.at(-1)!;
+    const taken = [0, 1, 2].reduce((sum, i) => sum.add(load.branchVoltagePhasor(i).mul(load.branchCurrentPhasor(i).conj())), Complex.ZERO);
+    nearC(taken, s.scale(level * level), 50000, `${type} ${form} at ${level}`);
+  }
+  // textbook: 50 kvar at 13.8 kV is 0.696 µF per phase in wye, a third of it in delta
+  const bank = (type: string): number => (Serializer.load(`${type} 0 0 0 0 0 0 1 13800 60 0 1 1 0 -50000`)[0] as AnyElm).spec.branch(0).c;
+  near(bank("WyeRLCElm"), 50000 / (2 * Math.PI * 60 * 13800 ** 2), 1e-9);
+  near(bank("DeltaRLCElm"), bank("WyeRLCElm") / 3, 1e-9);
+});
+
+test("changing how an RLC load is typed keeps its impedance, and every form is saved and restored", () => {
+  const w = 2 * Math.PI * 60;
+  const impedance = (el: AnyElm, i: number): Complex => { const { r, l, c } = el.spec.branch(i); return new Complex(r, w * l - (c > 0 ? 1 / (w * c) : 0)); };
+  for (const type of ["SeriesRLCElm", "WyeRLCElm", "DeltaRLCElm"]) {
+    const turn = type === "SeriesRLCElm" ? "" : "0 ";
+    for (const start of ["0 0 0 7 0.02 0", "0 0 1 7 0.02 3e-4", "0 0 0 7 0 0", ...(turn ? ["0 1 0 7 0.02 0 5 0 0 3 0.01 2e-3"] : [])]) {
+      const el = Serializer.load(`${type} 0 0 96 0 0 ${turn}${start}`)[0] as AnyElm;
+      const phases = turn ? [0, 1, 2] : [0], z = phases.map((i) => impedance(el, i));
+      // every form in which nothing asks for the phases to be made equal, or leading to be lagging
+      let forms = 0;
+      for (const other of choices(el)) {
+        const same = phases.every((i) => impedance(other, i).sub(z[i]).abs() < 1e-9 * z[i].abs() + 1e-12);
+        if (same) forms++;
+        const text = Serializer.dump([other]);
+        assert.equal(Serializer.dump(Serializer.load(text)), text);
+        const undo = other.captureEditState()!;
+        for (let n = 0; other.getEditInfo(n); n++) if (!other.getEditInfo(n)!.choices) other.setEditValue(n, 0.5);
+        other.setEditChoice(0, 1); other.setEditChoice(0, 0);
+        undo();
+        assert.equal(Serializer.dump([other]), text);
+      }
+      assert.ok(forms >= 4, `${type} ${start}: ${forms} forms keep the impedance`);
+    }
+  }
+  // typed as reactances: what is typed is what is read back, and 0 takes the element away
+  const el = Serializer.load("WyeRLCElm 0 0 0 0 0")[0] as AnyElm;
+  el.setEditChoice(2, 1); el.setEditValue(3, 2); el.setEditValue(4, 5); el.setEditValue(5, 8);
+  assert.deepEqual([3, 4, 5].map((n) => el.getEditInfo(n)!.value), [2, 5, 8]);
+  nearC(impedance(el, 1), new Complex(2, -3), 5);
+  el.setEditValue(5, 0);
+  assert.equal(el.spec.branch(2).c, 0);
+  assert.ok(el.validateEditValue(3, -1));
+  assert.throws(() => Serializer.load("SeriesRLCElm 0 0 96 0 0 0 0 0 -5 0 0"));
+});
+
+test("an open RLC branch joins nothing, and lossless resonance is refused with a clear message", () => {
+  const open = phasor(["ACVoltageElm 0 0 96 0 0 100 60 0", "GroundElm 0 0 0 32 0", "SeriesRLCElm 96 0 192 0 0 0 0 0 0 0 0", "ResistorElm 192 0 192 96 0 5", "GroundElm 192 96 192 128 0"]);
+  assert.equal(open.elements[2].currentPhasor.abs(), 0);
+  assert.ok(open.elements[3].voltsPhasor[0].abs() < 1e-9);
+  const c = 1 / ((2 * Math.PI * 60) ** 2 * 0.01);
+  const line = (r: number): string[] => ["ACVoltageElm 0 0 96 0 0 100 60 0", "GroundElm 0 0 0 32 0", `SeriesRLCElm 96 0 192 0 0 0 0 0 ${r} 0.01 ${c}`, "GroundElm 192 0 192 32 0"];
+  assert.match(phasor(line(0)).engine.stopMessage!, /resonates exactly/);
+  const damped = phasor(line(0.5));
+  assert.equal(damped.engine.stopMessage, null);
+  near(damped.elements[2].currentPhasor.abs(), 200, 1e-9);
+});
+
+test("values in a block read as on a nameplate, whatever the decimal places of the results", () => {
+  const cases: [number, string, string][] = [[75000, "VA", "75kVA"], [13800, "V", "13.8kV"], [380, "V", "380V"], [-300000, "var", "-300kvar"], [0, "W", "0W"],
+    [1.23456e-4, "F", "123.46µF"], [0.01, "H", "10mH"], [999999, "W", "1MW"], [1e12, "W", "1000GW"], [2.2e-15, "F", "0.0022pF"], [1, "Ω", "1Ω"], [1000, "Ω", "1kΩ"]];
+  for (const [v, unit, expected] of cases) assert.equal(getRatingText(v, unit), expected);
+  const labels = (line: string): string[] => (Serializer.load(line)[0] as AnyElm).valueLabels();
+  assert.deepEqual(labels("WyeLoadElm 0 0 0 0 0 0 0 2 1 45000 0.92"), ["45kVA", "PF 0.92"]);
+  assert.deepEqual(labels("DeltaLoadElm 0 0 0 0 0 0 1 1 1 1e4 1e3 1e4 1e3 1e4 1e3"), ["30kW", "3kvar", "per phase"]);
+  assert.deepEqual(labels("DeltaRLCElm 0 0 0 0 0 0 1 13800 60 0 1 1 0 -50000"), ["-50kvar", "at 13.8kV"]);
+  assert.deepEqual(labels("WyeRLCElm 0 0 0 0 0 0 0 0 0 8 0.03 0"), ["R 8Ω", "L 30mH"]);
 });

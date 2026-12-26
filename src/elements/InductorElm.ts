@@ -1,5 +1,6 @@
 import { SimElement, CurrentSense, CurrentSensePhasor } from "./SimElement";
 import { Graphics } from "../ui/Graphics";
+import { drawCoil } from "../ui/bodies";
 import { Point } from "../geom/Point";
 import { EditInfo } from "./EditInfo";
 import { registerElement } from "./ElementRegistry";
@@ -77,10 +78,7 @@ export class InductorElm extends SimElement {
     return { kind: "linear", p: this.nodes[0], n: this.nodes[1], y, iConst: Complex.ZERO };
   }
 
-  // Faithful port of Falstad's InductorElm.draw + CircuitElm.drawCoil: the coil
-  // is ceil(len/11) tangent SEMICIRCLES (radius len/(2·loopCt), arcs π→2π),
-  // drawn in a local frame set up by the same canvas affine transform the Java
-  // uses, stroke width 3, round line caps. hs = 8.
+  // Port of Falstad's InductorElm.draw; the coil itself is in ui/bodies.
   override draw(g: Graphics): void {
     const hs = 8;
     this.setBboxP(this.point1, this.point2, hs);
@@ -93,17 +91,8 @@ export class InductorElm extends SimElement {
       const ux = (this.lead2.x - this.lead1.x) / len;
       const uy = (this.lead2.y - this.lead1.y) / len;
       g.save();
-      g.setLineCap("round");
       g.transform(ux, uy, -uy, ux, this.lead1.x, this.lead1.y);
-      const ctx = g.ctx;
-      const loopCt = Math.ceil(len / 11);
-      for (let loop = 0; loop < loopCt; loop++) {
-        ctx.beginPath();
-        ctx.moveTo((len * loop) / loopCt, 0);
-        ctx.arc((len * (loop + 0.5)) / loopCt, 0, len / (2 * loopCt), Math.PI, Math.PI * 2);
-        ctx.lineTo((len * (loop + 1)) / loopCt, 0);
-        ctx.stroke();
-      }
+      drawCoil(g.ctx, 0, len);
       g.restore();
     }
     this.doDots(g);

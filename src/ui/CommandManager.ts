@@ -277,6 +277,7 @@ export class CommandManager {
     q: "ControlledImpedanceElm",
     y: "WyeLoadElm",
     d: "DeltaLoadElm",
+    z: "SeriesRLCElm",
   };
 
   private onKey(e: KeyboardEvent): void {

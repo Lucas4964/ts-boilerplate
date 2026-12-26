@@ -1,5 +1,6 @@
 import { SimElement, CurrentSense, CurrentSensePhasor } from "./SimElement";
 import { Graphics } from "../ui/Graphics";
+import { drawZigzag } from "../ui/bodies";
 import { Point } from "../geom/Point";
 import { EditInfo } from "./EditInfo";
 import { registerElement } from "./ElementRegistry";
@@ -81,15 +82,7 @@ export class ResistorElm extends SimElement {
       g.save();
       g.transform(ux, uy, -uy, ux, this.lead1.x, this.lead1.y);
       if (this.dn < 30) hs = 2;
-      const ctx = g.ctx;
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      for (let i = 0; i < 4; i++) {
-        ctx.lineTo(((1 + 4 * i) * len) / 16, hs);
-        ctx.lineTo(((3 + 4 * i) * len) / 16, -hs);
-      }
-      ctx.lineTo(len, 0);
-      ctx.stroke();
+      drawZigzag(g.ctx, 0, len, hs);
       g.restore();
     }
     this.doDots(g);

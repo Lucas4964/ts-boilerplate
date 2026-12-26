@@ -1,6 +1,6 @@
 import { EditInfo } from "./EditInfo";
 import type { Field } from "./LoadElm";
-import { formatNumber, getShortUnitText, getUnitText } from "../util/format";
+import { formatNumber, getRatingText, getShortUnitText, getUnitText } from "../util/format";
 
 export type PowerInputMode = "p-pf" | "p-q" | "s-pf";
 const MODES: PowerInputMode[] = ["p-pf", "p-q", "s-pf"]; // saved by index
@@ -130,13 +130,16 @@ export class PowerSpec {
     }];
   }
 
-  /** What was typed, short: "75kVA". */
+  /** The first value typed, for the canvas. */
   amountText(): string {
     return getShortUnitText(this.amount, this.inputMode === "s-pf" ? "VA" : "W");
   }
-  secondText(): string {
-    return this.inputMode === "p-q" ? getShortUnitText(this.reactivePowerValue, "var")
-      : "PF " + formatNumber(this.powerFactor) + (this.lagging || this.powerFactor === 1 ? "" : " lead");
+  /** What was typed, as on a nameplate: "75kVA", "PF 0.92". */
+  ratingTexts(): string[] {
+    const amount = getRatingText(this.amount, this.inputMode === "s-pf" ? "VA" : "W");
+    if (this.inputMode !== "p-q") return [amount, "PF " + Number(this.powerFactor.toPrecision(5)) + (this.lagging || this.powerFactor === 1 ? "" : " lead")];
+    const second = getRatingText(this.reactivePowerValue, "var");
+    return this.power === 0 && this.reactivePowerValue !== 0 ? [second] : [amount, second]; // a capacitor bank is just its kvar
   }
   describe(): string {
     const q = this.q, kind = q === 0 ? "resistive" : q > 0 ? "inductive" : "capacitive";
@@ -234,9 +237,9 @@ export class ThreePhasePower {
 
   /** Two or three short lines for the canvas. */
   labels(): string[] {
-    if (!this.perPhase) return [this.total.amountText(), this.total.secondText()];
+    if (!this.perPhase) return this.total.ratingTexts();
     const { p, q } = this.sum;
-    return [getShortUnitText(p, "W"), getShortUnitText(q, "var"), "per phase"];
+    return [getRatingText(p, "W"), getRatingText(q, "var"), "per phase"];
   }
   describe(tags: string[]): string {
     return this.perPhase ? this.phases.map((spec, i) => tags[i] + " " + spec.describe()).join("   ") : this.total.describe() + " in total";

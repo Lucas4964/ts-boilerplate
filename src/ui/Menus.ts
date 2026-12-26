@@ -41,6 +41,9 @@ const MENU_BAR: { label: string; items: MenuItem[] }[] = [
           { label: "1 Phase PQ", mode: "ControlledImpedanceElm" },
           { label: "3 Phase PQ, Wye (A, B, C, N)", mode: "WyeLoadElm" },
           { label: "3 Phase PQ, Delta (A, B, C)", mode: "DeltaLoadElm" },
+          { label: "1 Phase RLC", mode: "SeriesRLCElm" },
+          { label: "3 Phase RLC, Wye (A, B, C, N)", mode: "WyeRLCElm" },
+          { label: "3 Phase RLC, Delta (A, B, C)", mode: "DeltaRLCElm" },
         ],
       },
       {
