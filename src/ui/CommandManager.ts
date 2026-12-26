@@ -61,7 +61,14 @@ export class CommandManager {
       if (this.canPaste) this.sim.mouse.startPaste(this.clipboard.createCopies(this.sim.elmList));
       return;
     }
-    if (cmd !== "zoom-in" && cmd !== "zoom-out" && cmd !== "reset-view") this.sim.mouse.cancelPaste();
+    if (cmd !== "zoom-in" && cmd !== "zoom-out" && cmd !== "reset-view") {
+      this.sim.mouse.cancelPaste();
+      // A half-drawn wire is not part of the circuit yet: undoing gives up the wire itself.
+      if (this.sim.mouse.isPlacingSecondEnd) {
+        this.sim.setMouseMode("select");
+        if (cmd === "undo") return;
+      }
+    }
     if (cmd === "create:series-rl") {
       SeriesRLDialog.open(this.seriesRLSettings, (params) => {
         const elements = createSeriesRL(params, (v) => this.sim.snap(v));
@@ -143,9 +150,9 @@ export class CommandManager {
     this.sim.zoomAt(r.width / 2, r.height / 2, factor);
   }
 
-  /** Remember the circuit as it is now, right before changing it. */
-  pushUndo(): void {
-    this.undoStack.push(this.documentText());
+  /** Remember the circuit as it is now, right before changing it (or as it was, given its text). */
+  pushUndo(before = this.documentText()): void {
+    this.undoStack.push(before);
     if (this.undoStack.length > 50) this.undoStack.shift();
     this.redoStack = [];
   }

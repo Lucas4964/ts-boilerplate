@@ -172,6 +172,8 @@ export class UIManager {
       const { points, count } = s.mouse.pointPick;
       const what = count === 3 ? "phase " + "ABC"[points.length] : count === 2 ? "point " + (points.length + 1) + " of 2" : "the fault point";
       text = "⊕ Click " + what + ": a terminal or a wire  (Esc or right-click cancels)";
+    } else if (s.mouse.isPlacingSecondEnd) {
+      text = "⊕ Click where the other end goes  (Esc or right-click cancels)";
     } else if (s.sim.stopMessage) {
       text = "⚠ " + s.sim.stopMessage;
     } else {

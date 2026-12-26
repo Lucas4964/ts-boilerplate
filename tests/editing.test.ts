@@ -26,7 +26,8 @@ function editor(elements: SimElement[]): any {
     menus: { syncAnalysisSettings() {}, updateForAnalysisMode() {} },
     snap: (v: number) => Math.round(v / 16) * 16, toWorldX: (v: number) => v, toWorldY: (v: number) => v,
     clearSelection() { this.elmList.forEach((el: SimElement) => el.selected = false); },
-    needAnalyze() {}, setMouseMode(mode: string) { this.mouseMode = mode; },
+    needAnalyze() {}, setMouseMode(mode: string) { this.mouse.cancelPaste(); this.mouse.cancelPending(); this.mouseMode = mode; },
+    addElement(el: SimElement) { this.elmList.push(el); },
     deleteSelected() { this.elmList = this.elmList.filter((el: SimElement) => !el.selected); },
   };
   sim.mouse = new MouseManager(sim);
@@ -102,6 +103,76 @@ test("clicking does not create undo steps, dragging creates one, and redo restor
   assert.equal(sim.commands.canRedo, false);
   sim.commands.perform("undo");
   assert.equal(sim.commands.documentText(), original);
+});
+
+test("the wire tool draws one wire, by dragging or with two clicks, and loose clicks draw nothing", () => {
+  const sim = editor([]);
+  const click = (x: number, y: number, tremor = 0) => {
+    sim.pointer("onDown", x, y); sim.pointer("onMove", x + tremor, y); sim.pointer("onUp", x + tremor, y);
+  };
+  const wires = () => sim.elmList.map((el: SimElement) => [el.x, el.y, el.x2, el.y2]);
+
+  // dragged
+  sim.commands.perform("mode:WireElm");
+  sim.pointer("onDown", 32, 32); sim.pointer("onMove", 80, 32); sim.pointer("onMove", 128, 32); sim.pointer("onUp", 128, 32);
+  assert.deepEqual(wires(), [[32, 32, 128, 32]]);
+  assert.equal(sim.mouseMode, "select");
+  for (const [x, y] of [[300, 300], [400, 80], [500, 500]]) click(x, y);
+  assert.equal(sim.elmList.length, 1);
+  assert.equal(sim.commands.undoStack.length, 1);
+
+  // two clicks; a tremor across a grid boundary is still a click
+  sim.commands.perform("mode:WireElm");
+  click(199, 64, 2);
+  assert.ok(sim.mouse.isPlacingSecondEnd);
+  sim.pointer("onMove", 256, 96); sim.pointer("onMove", 320, 160);
+  click(320, 160);
+  assert.deepEqual(wires()[1], [192, 64, 320, 160]);
+  assert.equal(sim.mouseMode, "select");
+  for (const [x, y] of [[300, 300], [400, 80], [500, 500]]) click(x, y);
+  assert.equal(sim.elmList.length, 2);
+  assert.equal(sim.commands.undoStack.length, 2);
+  sim.commands.perform("undo");
+  assert.deepEqual(wires(), [[32, 32, 128, 32]]);
+  sim.commands.perform("redo");
+  assert.equal(sim.elmList.length, 2);
+});
+
+test("a wire that is given up leaves nothing behind, not even an undo step", () => {
+  const cancel: Record<string, (sim: any) => void> = {
+    "Esc": (sim) => sim.setMouseMode("select"),
+    "right click": (sim) => sim.mouse.onDown({ button: 2, clientX: 200, clientY: 200, preventDefault() {} }),
+    "clicking the same point": (sim) => { sim.pointer("onDown", 160, 160); sim.pointer("onUp", 160, 160); },
+    "undo": (sim) => sim.commands.perform("undo"),
+    "another tool": (sim) => { sim.commands.perform("mode:ResistorElm"); sim.setMouseMode("select"); },
+  };
+  for (const [name, action] of Object.entries(cancel)) for (const tool of ["WireElm", "DiffVoltageProbeElm"]) {
+    if (tool !== "WireElm" && name === "clicking the same point") continue;
+    const sim = editor([make("ResistorElm", 32, 32, 96, 32)]);
+    sim.commands.pushUndo("ResistorElm 0 0 96 0 0 5"); sim.commands.perform("undo"); // leaves something to redo
+    const before = sim.commands.documentText();
+    sim.commands.perform("mode:" + tool);
+    sim.pointer("onDown", 160, 160); sim.pointer("onUp", 160, 160); sim.pointer("onMove", 240, 160);
+    assert.equal(sim.elmList.length, 2);
+    action(sim);
+    assert.equal(sim.commands.documentText(), before, name);
+    assert.equal(sim.mouseMode, "select", name);
+    assert.equal(sim.commands.undoStack.length, 0, name);
+    assert.equal(sim.commands.canRedo, true, name);
+  }
+});
+
+test("a double click with a placement tool does not open the editor of what is below", () => {
+  const sim = editor([]);
+  sim.commands.perform("mode:WireElm");
+  for (let i = 0; i < 2; i++) { sim.pointer("onDown", 160, 160); sim.pointer("onUp", 160, 160); }
+  let looked = false;
+  sim.mouse.findElementAt = () => { looked = true; return null; };
+  sim.mouse.onDoubleClick({ clientX: 160, clientY: 160 });
+  assert.equal(looked, false);
+  sim.pointer("onDown", 160, 160); sim.pointer("onUp", 160, 160); looked = false;
+  sim.mouse.onDoubleClick({ clientX: 160, clientY: 160 });
+  assert.equal(looked, true);
 });
 
 test("a decimal comma is accepted; anything ambiguous is refused", () => {

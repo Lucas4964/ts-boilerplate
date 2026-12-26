@@ -12,6 +12,8 @@ import { Point, Rectangle, distanceSq } from "../geom/Point";
 // bounding-box containment (Falstad-style — see findElementAt), so it needs no
 // screen-pixel tolerance.
 const HANDLE_HIT_PX = 12;
+// Movement (screen pixels) below which a press and release is a click, not a drag.
+const CLICK_TREMOR_PX = 5;
 
 // Pointer interaction: place new elements (when a tool is selected), or
 // select / move / resize existing ones (in "select" mode). Dragging an endpoint
@@ -74,8 +76,13 @@ export class MouseManager {
   private lastGY = 0;
   private lastSX = 0;
   private lastSY = 0;
-  // Two-click placement in progress (e.g. the differential probe: A then B).
+  // Two-click placement in progress: the first end is fixed and the second follows
+  // the pointer until the next click (a wire started with a click, or a ΔV probe).
   private twoClickPending: SimElement | null = null;
+  private undoBeforePlacing = ""; // the circuit without the element still being placed
+  private pressedAt = { x: 0, y: 0 }; // where the pointer went down, in screen pixels
+  private placedOnLastPress = false;
+  get isPlacingSecondEnd(): boolean { return this.twoClickPending !== null; }
   // Rubber-band area selection: drag start (world) + the current rect (world).
   private selStart: { x: number; y: number } | null = null;
   selectionRect: Rectangle | null = null;
@@ -231,7 +238,9 @@ export class MouseManager {
       return;
     }
 
-    if (this.sim.mouseMode !== "select") {
+    this.placedOnLastPress = this.sim.mouseMode !== "select";
+    if (this.placedOnLastPress) {
+      this.pressedAt = this.screenPos(e);
       this.onPlaceDown(gx, gy);
       return;
     }
@@ -269,18 +278,23 @@ export class MouseManager {
 
   /** Handle a left-press while a placement tool is active. */
   private onPlaceDown(gx: number, gy: number): void {
-    // Second click of a two-click placement (e.g. diff probe): set B, finalize.
+    // Second click of a two-click placement: fix the other end there.
     if (this.twoClickPending) {
       const el = this.twoClickPending;
       el.setPosition(el.x, el.y, gx, gy); // point1 stays at A, point2 = B
-      this.twoClickPending = null; // clear before mode change so it isn't cancelled
+      if (!(el.isWire() && el.creationFailed())) { // a wire back at its start is dropped instead
+        this.sim.commands.pushUndo(this.undoBeforePlacing);
+        this.twoClickPending = null; // clear before mode change so it isn't cancelled
+      }
       this.sim.setMouseMode("select");
       this.sim.needAnalyze();
       return;
     }
     const el = ElementRegistry.createByName(this.sim.mouseMode, gx, gy);
     if (!el) return;
-    this.sim.commands.pushUndo();
+    // A wire or probe may still be given up, so its undo step waits until it is placed.
+    this.undoBeforePlacing = this.sim.commands.documentText();
+    if (!el.isWire() && !el.usesTwoClickPlacement()) this.sim.commands.pushUndo(this.undoBeforePlacing);
     this.sim.clearSelection();
     el.selected = true;
     this.sim.addElement(el);
@@ -293,13 +307,13 @@ export class MouseManager {
   }
 
   /** Drop a half-finished two-click placement (called when the mode changes). */
-  cancelPending(): void {
-    if (this.twoClickPending) {
-      const pending = this.twoClickPending;
-      this.twoClickPending = null;
-      this.sim.elmList = this.sim.elmList.filter((el) => el !== pending);
-      this.sim.needAnalyze();
-    }
+  cancelPending(): boolean {
+    if (!this.twoClickPending) return false;
+    const pending = this.twoClickPending;
+    this.twoClickPending = null;
+    this.sim.elmList = this.sim.elmList.filter((el) => el !== pending);
+    this.sim.needAnalyze();
+    return true;
   }
 
   private onMove(e: PointerEvent): void {
@@ -394,16 +408,22 @@ export class MouseManager {
       this.sim.canvas.style.cursor = "";
     }
     if (this.draggingNew) {
-      // A plain click (no drag) gets a sensible default size instead of vanishing.
-      if (this.draggingNew.creationFailed()) {
-        const o = this.draggingNew.getDefaultDragOffset();
-        this.draggingNew.drag(this.draggingNew.x + o.dx, this.draggingNew.y + o.dy);
-      }
       const placed = this.draggingNew;
       this.draggingNew = null;
-      // The Wire tool stays active for rapid chaining (exit with Esc or right
-      // button); every other tool reverts to Select after placing one.
-      if (!placed.isWire()) this.sim.setMouseMode("select");
+      const s = this.screenPos(e);
+      const moved = Math.hypot(s.x - this.pressedAt.x, s.y - this.pressedAt.y) >= CLICK_TREMOR_PX;
+      if (placed.isWire() && (!moved || placed.creationFailed())) {
+        // A click only starts the wire: its other end follows the pointer to the next click.
+        this.twoClickPending = placed;
+      } else {
+        if (placed.isWire()) this.sim.commands.pushUndo(this.undoBeforePlacing);
+        // A plain click (no drag) gets a sensible default size instead of vanishing.
+        if (placed.creationFailed()) {
+          const o = placed.getDefaultDragOffset();
+          placed.drag(placed.x + o.dx, placed.y + o.dy);
+        }
+        this.sim.setMouseMode("select"); // one element at a time, wires included
+      }
       this.sim.needAnalyze();
     }
     if (this.selStart) {
@@ -436,7 +456,8 @@ export class MouseManager {
   }
 
   private onDoubleClick(e: MouseEvent): void {
-    if (this.dialogOpen) return;
+    // Two quick clicks that placed something are not a request to edit what is under them.
+    if (this.dialogOpen || this.placedOnLastPress) return;
     const w = this.worldPos(e);
     const hit = this.findElementAt(w.x, w.y);
     if (hit) {
