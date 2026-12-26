@@ -9,8 +9,8 @@ toolchain.
 
 The included reference domain is a small **circuit simulator** with a dozen-plus
 elements (wire, resistor, capacitor, inductor, single- and three-phase
-transformers, DC/AC voltage sources, DC/AC current sources, ground, a series
-ammeter, and voltage/differential/current probes). Swap the domain by replacing
+transformers, single- and three-phase loads, DC/AC voltage sources, DC/AC current
+sources, ground, a series ammeter, and voltage/differential/current probes). Swap the domain by replacing
 the engine + elements behind the same seams.
 
 ## Quick start
@@ -117,7 +117,52 @@ selects its elements.
 - **Transformer loading** appears for transformers specified by nameplate data.
 - **Download CSV** uses `;` and a decimal comma.
 
-## Display, Load Inputs and Copy/Paste
+- A **three-phase load** is one row: its mean line voltage, its highest line current, its
+  total power and the drop of its worst phase. Loads that no source reaches are named above
+  the tables and left out of the figures.
+
+## Loads
+
+**Components > Loads** has six elements. A plain click places one, and its data dialog
+opens at once with the values of the last load of that type, the first number selected.
+
+| | Terminals | Constant power (PQ) | Series R-L-C |
+|---|---|---|---|
+| Single phase | 2 | **Q** | **Z** |
+| Three phase, wye | A, B, C and neutral N | **Y** | menu |
+| Three phase, delta | A, B, C | **D** | menu |
+
+To enter several loads: press **Y**, click, type the power, **Enter**; then **Enter** again
+(or Space) brings the next one to the cursor. Placing a load and filling it in is one undo
+step; **Esc** in the dialog keeps the load with the inherited values.
+
+**Constant power (PQ)**, phasor mode only (open circuit in transient):
+
+- Typed as **P + PF**, **P + Q** or **S + PF**. Positive Q is inductive. P + Q accepts P = 0;
+  P = Q = 0 is an open circuit. Negative active power is not supported.
+- A three-phase load takes a **three-phase total**, shared equally, or one value **per phase**
+  (A, B, C in a wye; A-B, B-C, C-A in a delta).
+- With **N not connected**, an unbalanced constant-power wye has no stable operating point
+  (see *Isolated star points* below). The panel says that N is open; connect it, or use a
+  delta or an R-L-C load.
+
+**Series R-L-C**, in both modes, follows ATP: **0 takes that element away**, and R = L = C = 0
+opens the branch. The three-phase blocks have one branch per phase, all equal or each its own.
+
+- L and C are typed in H and F, or as reactances in Ω at the analysis frequency. The stored
+  values are always H and F.
+- Or the load is given as the **power it takes at a rated voltage** (between phases, in a
+  three-phase load) and frequency. At another voltage the power follows V². **P + Q with
+  P = 0 and a negative Q is a capacitor bank**, given by its kvar.
+- Changing between the two forms keeps the impedance at the analysis frequency. As a power,
+  an L and a C together become the single reactance they leave.
+- An L and a C that cancel exactly, without R, are refused in phasor mode with a message.
+
+A constant-power load that **no source reaches** (still to be wired, connected at one end only,
+or on a dead part of the circuit) takes no power and does not disturb the solution of the
+rest. The status bar counts these loads, and each one says so in its panel.
+
+## Display and Copy/Paste
 
 - **Display** controls automatic engineering prefixes and exactly **0 to 12
   decimal places** (including trailing zeros). The default is prefixes enabled
@@ -127,12 +172,8 @@ selects its elements.
 - Property fields retain the full parameter precision and accept engineering
   suffixes such as `4.7k`, `100n` and `2.2M`. Opening and confirming a dialog
   without changing fields preserves the parameters.
-- **Constant Power Load** has a **P + PF / P + Q** selector in its edit dialog.
-  In P + Q, positive Q is inductive and negative Q is capacitive. P may be zero
-  for a purely reactive load; P = Q = 0 is open circuit. P + PF requires P > 0
-  and 0 < PF <= 1. Negative active power is not supported. Both modes remain
-  phasor-only. Mode and parameters survive export/import and undo; older load
-  records still load as P + PF.
+- The values inside a transformer or load block are written as on a nameplate
+  (`45kVA`, `13.8kV`), so that they fit.
 - **Edit > Copy/Paste**, the context menu, or **Ctrl/Cmd+C / Ctrl/Cmd+V** copy
   the selected elements within the current tab. After Paste, move the preview
   and click to place it on the grid; Escape or right-click cancels. A pasted
@@ -155,7 +196,8 @@ it when present. Older files keep the current toolbar settings.
 In Phasor mode, **Analysis > Create Impedance Study...** captures a separately
 solved copy of the current circuit. Constant-power loads become ordinary series
 R-L or R-C elements at that operating point. Resistive and purely reactive loads
-use one component; zero-power loads become true **Open Circuit** elements.
+use one component; zero-power loads become true **Open Circuit** elements. A
+three-phase load becomes a three-phase R-L-C block on the same terminals.
 The original circuit, results, undo history and internal clipboard are unchanged.
 
 The copy is solved again and its external voltages and preserved terminal
@@ -192,8 +234,14 @@ its influence exceeds the equivalence tolerance, conversion is rejected.
   toggle (Transient / Phasor)** with a frequency field, and a Speed slider.
 - **Place an element:** click its toolbar button (or press its **shortcut key**,
   below), then drag on the canvas (a plain click drops a default-sized one). The
-  tool reverts to Select after — except **Wire**, which stays active so you can
-  chain many segments; leave it with **Esc** or a **right-click**.
+  tool reverts to Select after.
+- **Draw a wire** by dragging from one end to the other, or by clicking one end and
+  then the other. Each command draws one wire. **Esc** or a **right-click** gives
+  up a wire that was started.
+- **Repeat the last command** with **Enter** or **Space**, as in AutoCAD: another
+  element, wire, R-L section, paste, rotation or short circuit. The status bar shows
+  what will be repeated. A repeated load brings a copy of the last one. Commands that
+  remove something are never repeated.
 - **Connect elements** by overlapping their endpoints on the same grid point,
   or run a **Wire** between them (a wire merges its two endpoints into one node).
   Multiple **Ground** symbols also all share node 0.
@@ -350,11 +398,12 @@ its influence exceeds the equivalence tolerance, conversion is rejected.
   not collapse to `1`.
 - **Number display:** the Display menu controls prefixes and fixed decimal
   places in the info panel, on-canvas labels, and polar readouts.
-- **Keys:** Space = run/stop, Delete = remove selected, Ctrl/Cmd+Z = undo, Ctrl+Y = redo,
+- **Keys:** Enter or Space = repeat the last command, **P** = run/stop, Delete = remove selected, Ctrl/Cmd+Z = undo, Ctrl+Y = redo,
   `+`/`−` = zoom, `0`/Home = reset view, Esc = Select tool. **Insertion shortcuts**
   (case-insensitive): **W** = Wire, **R** = Resistor, **L** = Inductor,
   **C** = Capacitor, **T** = Transformer, **G** = Ground, **V** = DC source,
-  **A** = Ammeter (DC sources are ignored in phasor mode, and all shortcuts are
+  **A** = Ammeter, **Q** / **Y** / **D** = constant-power load, single-phase / wye /
+  delta, **Z** = series R-L-C (DC sources are ignored in phasor mode, and all shortcuts are
   ignored while typing in a field).
 
 ## Architecture
@@ -375,6 +424,7 @@ its influence exceeds the equivalence tolerance, conversion is rejected.
 | Element base | `src/elements/SimElement.ts` | the lifecycle contract |
 | Element registry | `src/elements/ElementRegistry.ts` | runtime replacement for the GWT generator |
 | Elements | `src/elements/*Elm.ts` | the starter elements (incl. an ideal Wire and measurement probes) |
+| Loads | `src/elements/LoadElm.ts`, `ThreePhaseLoadElm.ts` | common edit dialog, and the three-phase block; `PowerSpec`/`PowerBranch` hold constant power, `RLCSpec`/`core/SeriesRLC` the R-L-C branch |
 | Serialization | `src/io/Serializer.ts` | text dump/load round-trip |
 | i18n | `src/i18n/Locale.ts` | string-catalog shim |
 
@@ -544,12 +594,12 @@ Yy unit with a three-limb core differ from the real one; in the L and k form, le
 raise `k` toward 1 for a near-ideal 1:1. A **Δ–Δ at exactly `k = 1`** leaves the
 delta circulating current indeterminate (singular) — use a realistic `k < 1`.
 
-### Constant power load (P/PF or P/Q) — phasor only
+### Constant power load — phasor only
 
-`Constant Power Load` is a load specified by **what it consumes** rather
+`Constant Power Load` (and each branch of the three-phase ones) is a load specified by **what it consumes** rather
 than by an impedance value: you set the **active power P** and the **power
 factor** (inductive/lagging or capacitive/leading), or enter **P and signed Q**
-directly. The impedance retunes
+directly, or the **apparent power S** and the power factor. The impedance retunes
 itself against whatever voltage it sees, so P and PF hold as the circuit voltage
 changes. It is the **constant-PQ load** of power-flow programs — neither Falstad
 nor PSpice ships an equivalent primitive.
@@ -572,8 +622,8 @@ panel (V, I, P, Q, actual PF, `Z eq`, `Y eq`).
   and only scales it, each load contributes exactly **one real unknown** (its
   assumed `|V|`), so `solvePhasor` drives them all with a small real **N×N
   Newton** (numeric Jacobian, backtracking line search, the complex network solve
-  used as a black box). Elements expose this through `powerControl()`; everything
-  else returns null and keeps the ordinary single-solve path.
+  used as a black box). Elements expose this through `powerControls()`, one per branch;
+  everything else returns none and keeps the ordinary single-solve path.
 - **Why successive substitution is not enough.** Re-stamping `Y` from the last
   solve works for a single load (for a Thévenin source the map
   `V ← Voc·V²/(V² + RP)` has derivative `2RP/(Voc·V*) < 1`), but it **fails
@@ -596,6 +646,10 @@ panel (V, I, P, Q, actual PF, `Z eq`, `Y eq`).
   branch, where the `Y` clamp flattens the Jacobian so Newton could never climb
   back out. Re-seeding costs one extra linear solve and makes the result a
   function of the circuit alone.
+- **Loads that cannot be supplied are left out** (`src/core/supply.ts`). Current only
+  circulates within the two-connected parts of the circuit's graph, so a load whose part
+  has nothing but loads and R, L, C has no solution at any power. One of them used to
+  keep the whole load flow from converging.
 - It is **phasor-only** (P and PF are AC steady-state quantities): the menu item
   is disabled in transient mode, where the element is an open circuit.
 
@@ -635,8 +689,8 @@ current, including the feeder and loads at their current operating point.
 For constant-power loads it changes as the operating voltage changes; it is
 not a Thevenin impedance or a maximum-power estimate.
 
-Zin is unavailable during pending/failed analyses or when active PQ loads have
-not converged or reached their numerical admittance limit. Exactly zero current
+Zin is unavailable during pending/failed analyses, or when a PQ load has not converged,
+has reached its numerical admittance limit or is not supplied. Exactly zero current
 is reported as undefined. Very small finite currents can yield very large finite
 impedances; the solver's existing GMIN regularization can influence near-open
 circuit readings. Display settings affect only the text, never this calculation.
