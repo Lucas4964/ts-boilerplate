@@ -403,6 +403,10 @@ export abstract class ControlledSourceElm extends SimElement {
     if (this.currentControl() && !this.isRemote()) pairs.push([this.nodes[0], this.nodes[1]]);
     return pairs;
   }
+  override currentPaths(): [number, number][] {
+    const output: [number, number] = [this.outNodes().p, this.outNodes().n];
+    return this.currentOutput() ? [output, ...this.galvanicPairs()] : this.galvanicPairs();
+  }
   /** One-shot flag read by EditDialog after a choice change: true = the user
    *  asked to pick a control element on the canvas. */
   consumePickRequest(): boolean {

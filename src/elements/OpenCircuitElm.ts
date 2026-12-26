@@ -11,6 +11,8 @@ export class OpenCircuitElm extends SimElement {
   override getPost(n: number): Point { return n === 0 ? this.point1 : this.point2; }
   override setPoints(): void { super.setPoints(); this.calcLeads(16); }
   override galvanicPairs(): [number, number][] { return []; }
+  override currentPaths(): [number, number][] { return []; }
+  override isPassive(): boolean { return true; }
   override calculateCurrent(): void { this.current = 0; }
   override calculateCurrentPhasor(): void { this.currentPhasor = Complex.ZERO; }
   override currentSense(): CurrentSense {

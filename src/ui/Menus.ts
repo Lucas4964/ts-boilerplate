@@ -35,7 +35,14 @@ const MENU_BAR: { label: string; items: MenuItem[] }[] = [
       { label: "Capacitor", mode: "CapacitorElm" },
       { label: "Inductor", mode: "InductorElm" },
       { label: "Series R-L Section...", command: "create:series-rl" },
-      { label: "Constant Power Load", mode: "ControlledImpedanceElm" },
+      {
+        label: "Loads",
+        sub: [
+          { label: "1 Phase PQ", mode: "ControlledImpedanceElm" },
+          { label: "3 Phase PQ, Wye (A, B, C, N)", mode: "WyeLoadElm" },
+          { label: "3 Phase PQ, Delta (A, B, C)", mode: "DeltaLoadElm" },
+        ],
+      },
       {
         label: "Transformers",
         sub: [

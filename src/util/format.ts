@@ -82,6 +82,15 @@ export function formatPolar(c: Complex, unit: string): string {
   return `${magText} ∠ ${formatNumber(deg)}°`;
 }
 
+/** Compact polar "mag∠deg°" without unit, for rows with one value per phase. */
+export function compactPolar(c: Complex): string {
+  return getShortUnitText(c.abs(), "") + "∠" + formatNumber(c.abs() < 1e-14 ? 0 : (c.arg() * 180) / Math.PI) + "°";
+}
+/** Monospace row "Lbl  A <val>   B <val>   C <val>" whose columns line up across rows. */
+export function phaseRow(label: string, tags: string[], values: string[]): string {
+  return label.padEnd(3) + values.map((v, i) => (tags[i] + " " + v).padEnd(20 + tags[i].length + 1)).join("").trimEnd();
+}
+
 /** Rectangular form, preserving signed components but suppressing displayed negative zero. */
 export function formatRectangular(c: Complex, unit: string): string {
   const imaginary = getUnitText(c.im, unit);

@@ -17,6 +17,9 @@ export class InductorElm extends SimElement {
   override getType(): string {
     return "InductorElm";
   }
+  override isPassive(): boolean {
+    return true;
+  }
   override getPostCount(): number {
     return 2;
   }

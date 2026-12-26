@@ -2,6 +2,7 @@ import type { SimElement, PowerControl } from "../elements/SimElement";
 import { luFactor, luSolve } from "./matrix/Lu";
 import { Complex } from "./Complex";
 import { findBadConnections } from "./badConnections";
+import { splitBySupply } from "./supply";
 import type { Point } from "../geom/Point";
 import { luFactorComplex, luSolveComplex } from "./matrix/LuComplex";
 
@@ -424,11 +425,9 @@ export class SimulationManager {
     // Constant-power loads make the solution a fixed point (their admittance
     // depends on their own voltage). Collect them and, if any, drive them to
     // self-consistency with Newton; otherwise a single linear solve as before.
-    const loads: PowerControl[] = [];
-    for (const ce of this.elmList) {
-      const pc = ce.powerControl();
-      if (pc) loads.push(pc);
-    }
+    const { supplied: loads, loose } = splitBySupply(this.elmList);
+    for (const load of loads) load.setSupplied(true);
+    for (const load of loose) load.setSupplied(false);
     this.powerFlowConverged = true;
     if (loads.length === 0) {
       this.stampAndSolvePhasor(n);
@@ -525,6 +524,16 @@ export class SimulationManager {
     // circuit alone, at the cost of one extra linear solve.
     setV(loads.map(() => OPEN_CONTROL_V));
     if (!this.stampAndSolvePhasor(n)) return;
+    // No voltage at all, even unloaded (a de-energised part, both ends on one phase):
+    // no current can carry the power, so these loads are left out too.
+    const highest = this.rightSideC.slice(0, this.nodeCount - 1).reduce((max, x) => Math.max(max, x.abs()), 0);
+    const live = loads.filter((l) => l.solvedV() > 1e-9 * highest);
+    if (live.length < loads.length) {
+      for (const load of loads) load.setSupplied(live.includes(load));
+      if (live.length) this.solvePhasorNewton(n, live);
+      else this.stampAndSolvePhasor(n);
+      return;
+    }
     let v = loads.map((l) => Math.max(l.solvedV(), V_CONTROL_MIN));
 
     let R = residualAt(v);

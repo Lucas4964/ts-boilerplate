@@ -107,7 +107,7 @@ test("network conversion meets tolerance, survives shorting and keeps physical L
   assert.equal(study.elements.filter((el) => el.getType() === "InductorElm").length, 12);
   const short = make("WireElm", 784, 336, 784, 432);
   const linear = solve([...study.elements, short]);
-  assert.equal(linear.elmList.some((el) => el.powerControl() !== null), false);
+  assert.equal(linear.elmList.some((el) => el.powerControls().length > 0), false);
   assert.ok(linear.elmList[0].getCurrentPhasor().abs() > 400);
   assert.equal(engine.powerFlowConverged, true);
   for (const q of [750, -750]) {

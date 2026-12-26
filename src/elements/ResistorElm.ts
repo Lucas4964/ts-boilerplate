@@ -16,6 +16,9 @@ export class ResistorElm extends SimElement {
   override getType(): string {
     return "ResistorElm";
   }
+  override isPassive(): boolean {
+    return true;
+  }
   override getPostCount(): number {
     return 2;
   }

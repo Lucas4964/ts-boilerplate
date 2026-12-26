@@ -70,7 +70,7 @@ function solve(elements: SimElement[], frequency: number): SimulationManager {
   engine.solvePhasor();
   if (engine.stopMessage) throw new Error("Solver: " + engine.stopMessage);
   const loads = elements.filter((el): el is ControlledImpedanceElm => el instanceof ControlledImpedanceElm);
-  if (loads.some((el) => el.powerControl() !== null)
+  if (loads.some((el) => el.powerControls().length > 0)
     && (!engine.powerFlowConverged || loads.some((el) => !el.hasValidPhasorOperatingPoint))) {
     throw new Error("The constant-power flow did not converge to an unlimited operating point.");
   }

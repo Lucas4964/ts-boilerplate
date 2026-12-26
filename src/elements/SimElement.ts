@@ -41,6 +41,10 @@ export interface PowerControl {
   setControlV(v: number): void;
   /** The |V| the last solve actually produced across the element. */
   solvedV(): number;
+  /** Circuit nodes the load is connected between. */
+  nodes: [number, number];
+  /** Told before each solve whether any source can feed the load (see core/supply). */
+  setSupplied(supplied: boolean): void;
 }
 
 // Abstract base for every element — the direct analog of CircuitJS's CircuitElm.
@@ -177,6 +181,16 @@ export abstract class SimElement {
     return this.getPostCount() === 2 && this.currentMeasurable() ? [[this.nodes[0], this.nodes[1]]] : [];
   }
 
+  /** Pairs of circuit nodes with a current path through this element, whatever sets the
+   *  current. Constant-power loads are left out: they come from powerControls(). */
+  currentPaths(): [number, number][] {
+    return this.getPostCount() === 2 && this.currentMeasurable() && !this.isWire() ? [[this.nodes[0], this.nodes[1]]] : this.galvanicPairs();
+  }
+  /** True for elements that can never feed a load: R, L, C, meters and loads. */
+  isPassive(): boolean {
+    return false;
+  }
+
   allocNodes(): void {
     const n = this.getNodeCount() + this.getVoltageSourceCount();
     this.nodes = new Array(n).fill(-1);
@@ -237,12 +251,12 @@ export abstract class SimElement {
   }
 
   /**
-   * Non-null for constant-power loads (see {@link PowerControl}), which the
-   * phasor solve drives to self-consistency with an outer Newton loop. Default:
-   * null — an ordinary element's stamp does not depend on its own solution.
+   * One entry per branch of a constant-power load (see {@link PowerControl}), which
+   * the phasor solve drives to self-consistency with an outer Newton loop. Default:
+   * none — an ordinary element's stamp does not depend on its own solution.
    */
-  powerControl(): PowerControl | null {
-    return null;
+  powerControls(): PowerControl[] {
+    return [];
   }
 
   /** Phasor counterpart of setCurrent: receives a solved branch-current phasor

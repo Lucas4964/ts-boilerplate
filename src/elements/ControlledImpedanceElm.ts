@@ -1,9 +1,14 @@
-import { SimElement, PowerControl, CurrentSense, CurrentSensePhasor } from "./SimElement";
+import type { CurrentSense, CurrentSensePhasor, PowerControl } from "./SimElement";
+import { LoadElm } from "./LoadElm";
+import type { Field } from "./LoadElm";
+import { PowerBranch } from "./PowerBranch";
+import type { ConstantPowerLoad } from "./PowerBranch";
+import { PowerSpec } from "./PowerSpec";
+import type { PowerInputMode } from "./PowerSpec";
 import { Graphics } from "../ui/Graphics";
 import { Point } from "../geom/Point";
-import { EditInfo } from "./EditInfo";
 import { registerElement } from "./ElementRegistry";
-import { getUnitText, getShortUnitText, formatPolar, formatNumber } from "../util/format";
+import { getUnitText, formatPolar, formatNumber } from "../util/format";
 import { Complex } from "../core/Complex";
 import type { SimulationManager } from "../core/SimulationManager";
 
@@ -51,41 +56,40 @@ import type { SimulationManager } from "../core/SimulationManager";
 // When P is beyond the maximum transferable power no real solution exists. The
 // control then SATURATES at |Y| = Y_MAX (a graceful collapse) and reports it,
 // rather than stopping the simulation.
-const Y_OPEN = 1e-9; // "not initialised yet": near-open, so a solve returns Voc
-const Y_MAX = 1e6; // saturation clamp (|Z| ≥ 1 µΩ) — graceful voltage collapse
-const V_EPS = 1e-9; // control voltage below this = not initialised
+export class ControlledImpedanceElm extends LoadElm implements ConstantPowerLoad {
+  private spec = new PowerSpec();
+  private branch = new PowerBranch(() => this.spec);
+  readonly powerBranches = [this.branch];
 
-export type PowerInputMode = "p-pf" | "p-q";
-
-export class ControlledImpedanceElm extends SimElement {
-  power = 1000; // target active power P (W)
-  powerFactor = 1; // target |PF|, 0 < PF ≤ 1
-  lagging = true; // true = inductive (current lags), false = capacitive
-  inputMode: PowerInputMode = "p-pf";
-  reactivePowerValue = 0;
-
-  private yUsed: Complex = Complex.ZERO; // admittance actually stamped
-  /** Newton unknown (see PowerControl): the |V| this element assumes when it
-   *  stamps. Owned by the phasor solve's Newton driver, which re-seeds it from
-   *  the open-circuit point on every solve — it is NOT carried over. Warm
-   *  starting used to pin the solver on the collapse branch once a load had
-   *  collapsed for any reason, and made the answer depend on edit history. */
-  private controlV = 0;
-  private saturated = false;
-  private notConverged = false;
+  get power(): number { return this.spec.p; }
+  set power(v: number) { this.spec.power = v; }
+  get powerFactor(): number { return this.spec.powerFactor; }
+  set powerFactor(v: number) { this.spec.powerFactor = v; }
+  get lagging(): boolean { return this.spec.lagging; }
+  set lagging(v: boolean) { this.spec.lagging = v; }
+  get inputMode(): PowerInputMode { return this.spec.inputMode; }
+  set inputMode(v: PowerInputMode) { this.spec.inputMode = v; }
+  get reactivePowerValue(): number { return this.spec.reactivePowerValue; }
+  set reactivePowerValue(v: number) { this.spec.reactivePowerValue = v; }
+  /** Reactive power absorbed, signed: + inductive (lagging), − capacitive. */
+  reactivePower(): number {
+    return this.spec.q;
+  }
 
   /** Whether the last solve represents the requested load, rather than its numerical limit. */
   get hasValidPhasorOperatingPoint(): boolean {
-    return !this.notConverged && !this.saturated;
+    return this.branch.isValid;
   }
-
   /** Series impedance of the admittance actually used by the last phasor solve. */
   getEquivalentImpedance(): Complex | null {
-    if (!this.hasValidPhasorOperatingPoint) return null;
-    const scale = Math.max(Math.abs(this.yUsed.re), Math.abs(this.yUsed.im));
-    if (!Number.isFinite(scale) || scale === 0) return null;
-    const z = Complex.ONE.div(this.yUsed.scale(1 / scale)).scale(1 / scale);
-    return Number.isFinite(z.re) && Number.isFinite(z.im) ? z : null;
+    return this.branch.equivalentImpedance();
+  }
+  branchEnds(): [number, number] {
+    return [0, 1];
+  }
+  disconnect(): void {
+    this.inputMode = "p-q";
+    this.power = this.reactivePowerValue = 0;
   }
 
   override getType(): string {
@@ -102,43 +106,22 @@ export class ControlledImpedanceElm extends SimElement {
     super.setPoints();
     this.calcLeads(32);
   }
-  override editOnPlacement(): boolean {
-    return true;
-  }
 
   // Open in transient and while the Newton driver seeds it: not a path to ground.
   override galvanicPairs(): [number, number][] {
     return [];
   }
-
-  /** Reactive power absorbed, signed: + inductive (lagging), − capacitive. */
-  reactivePower(): number {
-    if (this.inputMode === "p-q") return this.reactivePowerValue;
-    const pf = this.powerFactor;
-    const q = this.power * (Math.sqrt(1 - pf * pf) / pf);
-    return this.lagging ? q : -q;
-  }
-
-  /** Y = (P − jQ)/|V|² at the given operating-point magnitude, clamped to Y_MAX
-   *  so an infeasible P collapses gracefully instead of diverging. Sets
-   *  {@link saturated} as a side effect. */
-  private admittanceFor(vmag: number, trackLimit = true): Complex {
-    const y = new Complex(this.power, -this.reactivePower()).scale(1 / (vmag * vmag));
-    const ymag = y.abs();
-    const limited = ymag > Y_MAX;
-    if (trackLimit) this.saturated = limited;
-    return limited ? y.scale(Y_MAX / ymag) : y;
+  override currentPaths(): [number, number][] {
+    return []; // see powerControls()
   }
 
   // Expose the existing linear stamp to a bound current-controlled source. It
-  // must use this Newton iteration's control voltage, not the previous yUsed.
+  // must use this Newton iteration's control voltage, not the previous admittance.
   override currentSense(): CurrentSense {
     return { kind: "linear", p: this.nodes[0], n: this.nodes[1], g: 0, iConst: 0 };
   }
   override currentSensePhasor(): CurrentSensePhasor {
-    const open = this.power === 0 && this.reactivePower() === 0;
-    const y = open ? Complex.ZERO : this.controlV > V_EPS ? this.admittanceFor(this.controlV, false) : new Complex(Y_OPEN, 0);
-    return { kind: "linear", p: this.nodes[0], n: this.nodes[1], y, iConst: Complex.ZERO };
+    return { kind: "linear", p: this.nodes[0], n: this.nodes[1], y: this.branch.assumedAdmittance(), iConst: Complex.ZERO };
   }
 
   // --- transient: this element is phasor-only, so it stamps nothing (open) ---
@@ -149,38 +132,18 @@ export class ControlledImpedanceElm extends SimElement {
 
   // --- phasor: the self-tuning admittance ------------------------------------
 
-  // The Newton driver in solvePhasor owns the iteration; this stamp is a PURE
-  // function of the control variable, so it never re-arms phasorDirty and the
-  // result is already consistent when the solve returns.
   override stampPhasor(sim: SimulationManager): void {
-    const isOpen = this.power === 0 && this.reactivePower() === 0;
-    const y = isOpen ? Complex.ZERO : this.controlV > V_EPS ? this.admittanceFor(this.controlV) : new Complex(Y_OPEN, 0);
-    if (isOpen) this.saturated = false;
-    this.yUsed = y;
-    sim.stampAdmittance(this.nodes[0], this.nodes[1], y);
-    this.notConverged = !isOpen && !sim.powerFlowConverged;
+    this.branch.stamp(sim, this.nodes[0], this.nodes[1]);
   }
-
-  override powerControl(): PowerControl | null {
-    if (this.power === 0 && this.reactivePower() === 0) return null;
-    return {
-      setControlV: (v: number) => {
-        this.controlV = v;
-      },
-      solvedV: () => this.voltsPhasor[0].sub(this.voltsPhasor[1]).abs(),
-    };
+  override powerControls(): PowerControl[] {
+    return this.branch.controls([this.nodes[0], this.nodes[1]], () => this.voltsPhasor[0].sub(this.voltsPhasor[1]).abs());
   }
-
   override calculateCurrentPhasor(): void {
-    this.currentPhasor = this.voltsPhasor[0].sub(this.voltsPhasor[1]).mul(this.yUsed);
+    this.currentPhasor = this.voltsPhasor[0].sub(this.voltsPhasor[1]).mul(this.branch.admittance);
   }
-
   override reset(): void {
     super.reset();
-    this.yUsed = Complex.ZERO;
-    this.controlV = 0; // a full reset also clears the control memory
-    this.saturated = false;
-    this.notConverged = false;
+    this.branch.reset();
   }
 
   // --- drawing --------------------------------------------------------------
@@ -210,86 +173,36 @@ export class ControlledImpedanceElm extends SimElement {
   // Just the power — the PF and its kind would crowd the canvas; both are in the
   // edit dialog and the info panel.
   protected override canvasValueText(): string {
-    return getShortUnitText(this.power, "W");
+    return this.spec.amountText();
   }
 
   // --- editing / info -------------------------------------------------------
 
-  override getEditInfo(n: number): EditInfo | null {
-    if (n === 0) return EditInfo.choice("Specify load by", ["P + PF", "P + Q"], this.inputMode === "p-pf" ? 0 : 1);
-    if (n === 1) return EditInfo.precise("Active Power P (W)", this.power);
-    if (n === 2) return this.inputMode === "p-q"
-      ? EditInfo.precise("Reactive Power Q (var)", this.reactivePowerValue)
-      : EditInfo.precise("Power Factor (0-1)", this.powerFactor);
-    if (n === 3 && this.inputMode === "p-pf") {
-      return EditInfo.choice("Type", ["Inductive (lagging)", "Capacitive (leading)"], this.lagging ? 0 : 1);
-    }
-    return null;
-  }
-  override setEditValue(n: number, value: number): void {
-    if (this.validateEditValue(n, value)) return;
-    if (n === 1) this.power = value;
-    else if (n === 2 && this.inputMode === "p-q") this.reactivePowerValue = value;
-    else if (n === 2) this.powerFactor = value;
-  }
-  override setEditChoice(n: number, choiceIndex: number): void {
-    if (this.validateEditChoice(n, choiceIndex)) return;
-    if (n === 0) {
-      const mode = choiceIndex === 0 ? "p-pf" : "p-q";
-      if (mode === this.inputMode) return;
-      const q = this.reactivePower();
-      this.reactivePowerValue = q;
-      if (mode === "p-pf") {
-        this.powerFactor = this.power / Math.hypot(this.power, q);
-        this.lagging = q >= 0;
-      }
-      this.inputMode = mode;
-    } else if (n === 3) this.lagging = choiceIndex === 0;
+  protected override fields(): Field[] {
+    const specs = [this.spec];
+    return [PowerSpec.modeField(specs), this.spec.amountField(), this.spec.secondField(), ...PowerSpec.kindFields(specs)];
   }
 
-  override validateEditValue(n: number, value: number): string | null {
-    if (!Number.isFinite(value)) return "Enter a finite number.";
-    if (n === 1 && (value < 0 || (this.inputMode === "p-pf" && value === 0))) {
-      return this.inputMode === "p-pf" ? "P must be greater than zero in P + PF mode." : "P must be zero or positive.";
-    }
-    if (n === 2 && this.inputMode === "p-pf" && (value <= 0 || value > 1)) return "PF must be greater than 0 and at most 1.";
-    return null;
-  }
-
-  override validateEditChoice(n: number, choice: number): string | null {
-    return n === 0 && choice === 0 && this.power === 0 ? "Set P greater than zero before choosing P + PF." : null;
-  }
-
-  override captureEditState(): () => void {
-    const attributes = this.getDumpAttributes();
-    return () => this.applyDumpAttributes(attributes);
-  }
-
+  // The saved order dates from when only P + PF existed: P, PF, type, mode, Q (and S if typed).
   override getDumpAttributes(): number[] {
-    return [this.power, this.powerFactor, this.lagging ? 1 : 0, this.inputMode === "p-q" ? 1 : 0, this.reactivePowerValue];
+    const { inputMode, powerFactor, lagging, reactivePowerValue, apparentPower } = this.spec;
+    return [this.power, powerFactor, lagging ? 1 : 0, ...(inputMode === "s-pf" ? [2, 0, apparentPower] : inputMode === "p-q" ? [1, reactivePowerValue] : [0, reactivePowerValue])];
   }
   override applyDumpAttributes(a: number[]): void {
-    this.inputMode = a[3] === 1 ? "p-q" : "p-pf";
+    this.inputMode = a[3] === 2 ? "s-pf" : a[3] === 1 ? "p-q" : "p-pf";
     // Stored as given: import rejects invalid values instead of replacing them.
     if (a.length > 0) this.power = a[0];
     if (a.length > 1) this.powerFactor = a[1];
     if (a.length > 2) this.lagging = a[2] !== 0;
     this.reactivePowerValue = Number.isFinite(a[4]) ? a[4] : 0;
-  }
-
-  private targetLine(): string {
-    const q = this.reactivePower();
-    const kind = q === 0 ? "resistive" : q > 0 ? "inductive" : "capacitive";
-    return this.inputMode === "p-q"
-      ? "Target: P = " + getUnitText(this.power, "W") + ", Q = " + getUnitText(q, "var")
-      : "Target: " + getUnitText(this.power, "W") + " @ PF " + formatNumber(this.powerFactor) + " " + kind;
+    if (a.length > 5) this.spec.apparentPower = a[5];
   }
 
   override getInfo(): string[] {
     return [
       "Constant Power Load",
       "Phasor mode only — open circuit in transient",
-      this.targetLine(),
+      "Target: " + this.spec.describe(),
     ];
   }
 
@@ -300,35 +213,20 @@ export class ControlledImpedanceElm extends SimElement {
     const smag = s.abs();
     const pfActual = smag > 0 ? s.re / smag : 1;
     // Series equivalent Z = 1/Y (guard the pre-solve state where Y is still 0).
-    const z = this.yUsed.abs() > 0 ? Complex.ONE.div(this.yUsed) : Complex.ZERO;
-    const lines = [
+    const y = this.branch.admittance, open = y.abs() === 0;
+    const z = open ? Complex.ZERO : Complex.ONE.div(y);
+    return [
       "Constant Power Load",
-      this.targetLine(),
+      "Target: " + this.spec.describe(),
       "V = " + formatPolar(v, "V"),
       "I = " + formatPolar(i, "A"),
       "P = " + getUnitText(s.re, "W") + "   Q = " + getUnitText(s.im, "var"),
       "PF = " + (smag === 0 ? "undefined" : formatNumber(Math.abs(pfActual)) + (s.im > 0 ? " lag" : s.im < 0 ? " lead" : "")),
-      this.yUsed.abs() === 0 ? "Z eq = open" :
+      open ? "Z eq = open" :
         "Z eq = " + getUnitText(z.re, "Ω") + (z.im >= 0 ? " + j" : " − j") + getUnitText(Math.abs(z.im), "Ω"),
-      "Y eq = " + getUnitText(this.yUsed.re, "S") + (this.yUsed.im >= 0 ? " + j" : " − j") + getUnitText(Math.abs(this.yUsed.im), "S"),
+      "Y eq = " + getUnitText(y.re, "S") + (y.im >= 0 ? " + j" : " − j") + getUnitText(Math.abs(y.im), "S"),
+      ...PowerBranch.warnings([this.branch]),
     ];
-    // Two very different failures, deliberately worded apart: a real physical
-    // limit vs. the solver not finding an operating point that does exist.
-    if (this.notConverged) {
-      // Both causes reach here — at the maximum-transfer nose the Jacobian is
-      // singular (double root), and so is a floating star point. Don't guess.
-      lines.push("⚠ Load flow did not converge — the point shown is the best reached.");
-      lines.push("   Either P is at/above the maximum transferable power, or an isolated");
-      lines.push("   star point made the solution degenerate (try grounding it).");
-    } else if (this.saturated) {
-      // Deliberately does NOT assert a single cause: the clamp is reached both by
-      // a genuine transfer limit and by the degenerate collapse of a floating
-      // star point, and the two are not distinguishable from here.
-      lines.push("⚠ Collapsed at the impedance floor — NOT drawing the requested P.");
-      lines.push("   Either P exceeds the maximum transferable power, or an isolated");
-      lines.push("   star point made the operating point degenerate — try grounding it.");
-    }
-    return lines;
   }
 }
 

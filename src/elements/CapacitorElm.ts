@@ -30,6 +30,9 @@ export class CapacitorElm extends SimElement {
   override getType(): string {
     return "CapacitorElm";
   }
+  override isPassive(): boolean {
+    return true;
+  }
   override getPostCount(): number {
     return 2;
   }

@@ -108,6 +108,37 @@ test("transformers: marks on the dotted ends, coils joined to the terminals, win
   assert.ok(record(make("IdealTransformerElm", 64, 48, { ratio: 13800 / 220 })).texts.some((t) => t.text === "62.727:1"));
 });
 
+test("three-phase loads: terminals joined, letters by them and texts inside the body, clear of each other", () => {
+  for (const type of ["WyeLoadElm", "DeltaLoadElm"]) for (const [w, h] of [[0, 0], [16, 16], [160, 96], [128, 160], [240, 240], [-64, -64]]) {
+    for (const orientation of [0, 1, 2, 3]) for (const perPhase of [false, true]) {
+      const el = make(type, w, h, { orientation }), label = `${type} ${w}x${h} at ${orientation * 90}`;
+      if (perPhase) el.setEditChoice(0, 1);
+      const d = record(el), wye = type === "WyeLoadElm";
+      const posts: P[] = el.getPostCountPoints().map((p) => [p.x, p.y]);
+      assert.equal(posts.length, wye ? 4 : 3);
+      for (const p of posts) {
+        assert.ok(p[0] % 16 === 0 && p[1] % 16 === 0, `${label}: off the grid`);
+        assert.ok(d.strokes.some((s) => distance(s, p) < 1e-6), `${label}: loose terminal`);
+      }
+      const center = (t: Drawing["texts"][0]): P => [t.x + t.w / 2, t.y + t.h / 2];
+      [..."ABCN"].slice(0, posts.length).forEach((letter, n) => {
+        const t = d.texts.find((x) => x.text === letter)!;
+        assert.ok(distance(center(t), posts[n]) < 36, `${label}: ${letter} away from its terminal`);
+      });
+      assert.equal(d.texts.length, posts.length + 1 + (perPhase ? 3 : 2));
+      // Strokes only leave clear every text: neither the box, nor the leads, nor the Y or Δ cross one.
+      for (const t of d.texts) {
+        assert.ok(!d.strokes.some(([x, y]) => x > t.x - 1 && x < t.x + t.w + 1 && y > t.y - 1 && y < t.y + t.h + 1), `${label}: "${t.text}" crossed`);
+        const box = el.boundingBox;
+        assert.ok(t.x > box.x && t.x + t.w < box.x + box.width && t.y > box.y && t.y + t.h < box.y + box.height, `${label}: "${t.text}" outside`);
+        for (const u of d.texts) if (u !== t) {
+          assert.ok(t.x + t.w <= u.x || u.x + u.w <= t.x || t.y + t.h <= u.y || u.y + u.h <= t.y, `${label}: "${t.text}" over "${u.text}"`);
+        }
+      }
+    }
+  }
+});
+
 test("three-phase transformer: marks on phase A, letters inside the body at any rotation", () => {
   for (const [w, h] of [[160, 160], [112, 96], [128, 112], [176, 80], [-160, 96]]) for (const orientation of [0, 1, 2, 3]) {
     const el = make("ThreePhaseTransformerElm", w, h, { orientation }), d = record(el), label = `3φ ${w}x${h} at ${orientation * 90}`;

@@ -3,7 +3,7 @@ import { Graphics } from "./Graphics";
 import { GridRenderer } from "./GridRenderer";
 import { SimElement } from "../elements/SimElement";
 import { VoltageElm } from "../elements/VoltageElm";
-import { ControlledImpedanceElm } from "../elements/ControlledImpedanceElm";
+import { isAtOperatingPoint, isUnsupplied } from "../elements/PowerBranch";
 import { getUnitText, formatPolar, formatRectangular } from "../util/format";
 
 // Owns the canvas and the animation loop. The loop mirrors CircuitJS's
@@ -199,6 +199,8 @@ export class UIManager {
     if (s.elmList.length > 0 && !s.sim.hasGround) notices += "    ⚠ no ground: voltages are relative to an arbitrary node";
     const loose = s.sim.badConnections.length;
     if (loose > 0) notices += `    ⚠ ${loose} terminal${loose > 1 ? "s touch" : " touches"} another element without connecting (red circle)`;
+    const unsupplied = s.sim.analysisMode === "phasor" ? s.elmList.filter(isUnsupplied).length : 0;
+    if (unsupplied > 0) notices += `    ⚠ ${unsupplied} load${unsupplied > 1 ? "s" : ""} not supplied: solved without ${unsupplied > 1 ? "them" : "it"}`;
     const other = s.elmList.map((el) => el.getOscillationFrequency()).find((f) => f > 0 && f !== s.sim.analysisFrequency);
     if (other !== undefined) {
       notices += `    ⚠ a source is set to ${getUnitText(other, "Hz")} (transient) but phasor uses ${getUnitText(s.sim.analysisFrequency, "Hz")}`;
@@ -214,12 +216,12 @@ export class UIManager {
   private sourceImpedanceInfo(source: VoltageElm): string[] {
     const s = this.sim;
     if (s.sim.analysisMode !== "phasor" || source.waveform !== VoltageElm.WF_AC) return [];
-    const invalidLoad = s.elmList.some((el) => el instanceof ControlledImpedanceElm
-      && (el.power !== 0 || el.reactivePower() !== 0)
-      && (!s.sim.powerFlowConverged || !el.hasValidPhasorOperatingPoint));
+    const invalidLoad = !s.sim.powerFlowConverged || s.elmList.some((el) => !isAtOperatingPoint(el));
     if (s.analyzeFlag || s.sim.phasorDirty || s.sim.stopMessage !== null || invalidLoad) {
       return ["Zin = unavailable (invalid operating point)"];
     }
+    // The circuit is solved without that load, so its Zin would look normal and be misleading.
+    if (s.elmList.some(isUnsupplied)) return ["Zin = unavailable (a constant-power load is not supplied)"];
     const current = source.getCurrentPhasor();
     if (current.re === 0 && current.im === 0) return ["Zin = undefined (zero current)"];
     const z = source.getInputImpedancePhasor();

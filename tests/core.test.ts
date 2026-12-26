@@ -171,7 +171,7 @@ test("P/PF and signed P/Q loads solve identically, including pure reactive and o
     near(power.re, 0); near(power.im, q);
     assert.ok(load.validateEditChoice(0, 0));
     if (q === 0) {
-      assert.equal(load.powerControl(), null); assert.equal(load.currentPhasor.abs(), 0);
+      assert.equal(load.powerControls().length, 0); assert.equal(load.currentPhasor.abs(), 0);
       assert.ok(load.getInfoPhasor().includes("Z eq = open"));
     }
   }
@@ -605,8 +605,9 @@ test("source panel rejects pending/failed/limited solves and recovers without st
   // A real disconnected load network must not yield a normal Zin reading.
   elements[20].setPosition(384, 192, 480, 192);
   solveNetwork();
-  assert.equal(engine.powerFlowConverged, false);
-  assert.deepEqual(lines(), invalid);
+  assert.equal(engine.powerFlowConverged, true); // of what is left connected
+  assert.deepEqual(lines(), ["Zin = unavailable (a constant-power load is not supplied)"]);
+  assert.match(ui.circuitNotices.call({ sim: { ...context, sim: engine } }), /3 loads not supplied/);
   elements[20].setPosition(384, 192, 464, 192);
   solveNetwork();
   assert.equal(lines().length, 2);

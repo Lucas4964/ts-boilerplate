@@ -10,6 +10,7 @@ import "./TransformerElm";
 import "./IdealTransformerElm";
 import "./ThreePhaseTransformerElm";
 import "./ControlledImpedanceElm";
+import "./ThreePhasePowerLoadElm";
 import "./DCVoltageElm";
 import "./ACVoltageElm";
 import "./DCCurrentElm";
