@@ -5,7 +5,7 @@ import { Complex } from "../src/core/Complex";
 import { SimulationManager } from "../src/core/SimulationManager";
 import type { SimElement } from "../src/elements/SimElement";
 import { Serializer } from "../src/io/Serializer";
-import { getRatingText } from "../src/util/format";
+import { PHASE_BAR, getRatingText } from "../src/util/format";
 import { ElementRegistry } from "../src/elements/ElementRegistry";
 import { createImpedanceStudy } from "../src/util/impedanceStudy";
 import { buildReport, reportCSV } from "../src/util/report";
@@ -459,4 +459,42 @@ test("impedance study: three-phase constant-power loads become R-L-C blocks with
   }
   const loose = phasor([...feeder(380), ...neutral("solid"), ALL[0], "DeltaLoadElm 800 0 0 0 0"]).elements;
   assert.throws(() => createImpedanceStudy(loose, 60), /no source reaches it/);
+});
+
+test("the panel puts each phase in its own column, with the power factor of each one", () => {
+  const rows = (el: AnyElm): Map<string, string[]> => new Map(el.getInfoPhasor().filter((line: string) => line.includes(PHASE_BAR)).map((line: string) => {
+    const cells = line.split(PHASE_BAR), label = cells[0].split(" ")[0];
+    return [label, [cells[0].slice(label.length), ...cells.slice(1)].map((c) => c.trim())];
+  }));
+  /** Every rule stands at the same place in all the rows of a panel. */
+  const assertAligned = (lines: string[], label: string): void => {
+    const bars = lines.filter((line) => line.includes(PHASE_BAR)).map((line) => line.split(PHASE_BAR).slice(0, 3).map((cell) => cell.length).slice(0, 2).join());
+    assert.ok(bars.length > 1 && bars.every((b) => b === bars[0]), label + "\n" + lines.join("\n"));
+  };
+  // Three phases of the same power at PF 0.92, 0.85 and 0.77, then a capacitive and a purely reactive one.
+  const wye = phasor([...feeder(220), ...neutral("solid"), "WyeLoadElm 320 0 0 0 0 0 1 0 1 3000 0.92 3000 0.85 3000 0.77"]).elements.at(-1)!;
+  assert.deepEqual(rows(wye).get("PF"), ["A 0.9200 lag", "B 0.8500 lag", "C 0.7700 lag"]);
+  assert.deepEqual(rows(wye).get("Target"), ["A 3.0000kW PF 0.9200", "B 3.0000kW PF 0.8500", "C 3.0000kW PF 0.7700"]);
+  assert.equal(rows(wye).get("I")!.length, 4);
+  const delta = phasor([...feeder(220), "DeltaLoadElm 320 0 0 0 0 0 1 1 1 3000 -4000 3000 0 0 0"]).elements.at(-1)!;
+  assert.deepEqual(rows(delta).get("PF"), ["A-B 0.6000 lead", "B-C 1.0000", "C-A -"]);
+  // A total is the same in every phase, so it stays in one line; so does the power factor of the whole load.
+  const total = phasor([...feeder(220), "DeltaLoadElm 320 0 0 0 0 0 0 0 1 5000 0.92"]).elements.at(-1)!;
+  assert.equal(rows(total).has("Target"), false);
+  assert.match(total.getInfoPhasor().join("\n"), /^Target: 5\.0000 kW @ PF 0\.9200 inductive in total$/m);
+  assert.match(total.getInfoPhasor().join("\n"), /^Total: .*PF = 0\.9200 lag$/m);
+  // R, L and C in rows of their own when the phases differ: 30 + j40 Ω is PF 0.6.
+  const rlc = phasor([...feeder(220), ...neutral("solid"), "WyeRLCElm 320 0 0 0 0 0 0 1 1 30 " + 40 / (120 * Math.PI) + " 0 10 0 0 0 0 0"]).elements.at(-1)!;
+  assert.deepEqual(rows(rlc).get("R"), ["A 30.0000Ω", "B 10.0000Ω", "C open"]);
+  assert.deepEqual(rows(rlc).get("XL"), ["A 40.0000Ω", "B -", "C open"]);
+  assert.equal(rows(rlc).has("XC"), false);
+  assert.deepEqual(rows(rlc).get("PF"), ["A 0.6000 lag", "B 1.0000", "C -"]);
+  const bank = phasor([...feeder(220), "DeltaRLCElm 320 0 0 0 0 0 0 0 0 0 0 0.0001"]).elements.at(-1)!;
+  assert.deepEqual(rows(bank).get("P"), ["A-B 0.0000W", "B-C 0.0000W", "C-A 0.0000W"]);
+  assert.deepEqual(rows(bank).get("PF"), ["A-B 0.0000 lead", "B-C 0.0000 lead", "C-A 0.0000 lead"]);
+  const transformer = phasor([...feeder(220), "ThreePhaseTransformerElm 320 0 448 96 0"]).elements.at(-1)!;
+  for (const [name, el] of Object.entries({ wye, delta, total, rlc, transformer })) {
+    assertAligned(el.getInfoPhasor(), name);
+    if (name !== "wye" && name !== "delta" && name !== "total") assertAligned(el.getInfo(), name + ", transient");
+  }
 });

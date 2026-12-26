@@ -5,6 +5,7 @@ import { PowerSpec, ThreePhasePower } from "./PowerSpec";
 import { isOpenBranch } from "../core/SeriesRLC";
 import type { RLC } from "../core/SeriesRLC";
 import { formatNumber, getRatingText, getShortUnitText, getUnitText } from "../util/format";
+import type { PhaseRow } from "../util/format";
 
 /** The single-phase counterpart of ThreePhasePower. */
 class SinglePhasePower {
@@ -20,6 +21,7 @@ class SinglePhasePower {
   }
   labels(): string[] { return this.spec[0].ratingTexts(); }
   describe(): string { return this.spec[0].describe(); }
+  phaseTexts(): string[] { return []; }
   dump(): number[] { return PowerSpec.dump(this.spec); }
   load(a: number[]): void { PowerSpec.load(this.spec, a); }
 }
@@ -138,14 +140,17 @@ export class RLCSpec {
 
   // --- texts --------------------------------------------------------------------
 
-  private valueTexts(b: RLC, text: (v: number, unit: string) => string): string[] {
+  /** R, L and C of a branch with the name and the unit they are shown in; 0 = absent. */
+  private parts(b: RLC): { name: string; value: number; unit: string }[] {
     const omega = this.omega;
-    if (isOpenBranch(b)) return ["open"];
     return [
-      ...(b.r > 0 ? ["R " + text(b.r, "Ω")] : []),
-      ...(b.l > 0 ? [this.ohms ? "XL " + text(omega * b.l, "Ω") : "L " + text(b.l, "H")] : []),
-      ...(b.c > 0 ? [this.ohms ? "XC " + text(1 / (omega * b.c), "Ω") : "C " + text(b.c, "F")] : []),
+      { name: "R", value: b.r, unit: "Ω" },
+      this.ohms ? { name: "XL", value: omega * b.l, unit: "Ω" } : { name: "L", value: b.l, unit: "H" },
+      this.ohms ? { name: "XC", value: b.c > 0 ? 1 / (omega * b.c) : 0, unit: "Ω" } : { name: "C", value: b.c, unit: "F" },
     ];
+  }
+  private valueTexts(b: RLC, text: (v: number, unit: string) => string): string[] {
+    return isOpenBranch(b) ? ["open"] : this.parts(b).filter((p) => p.value > 0).map((p) => p.name + " " + text(p.value, p.unit));
   }
   /** Up to three short lines for the canvas. */
   labels(): string[] {
@@ -153,12 +158,30 @@ export class RLCSpec {
     const power = this.power.labels();
     return power.length > 2 ? power : [...power, "at " + getRatingText(this.voltage, "V")];
   }
-  describe(): string[] {
+  /** Values shared by all branches, or null when they differ. */
+  private sharedValues(): string | null {
     const values = this.branches.map((b) => this.valueTexts(b, getShortUnitText).join(" "));
-    const same = values.every((v) => v === values[0]);
+    return values.every((v) => v === values[0]) ? values[0] : null;
+  }
+  /** What holds for the whole load; what each phase has of its own is in phaseRows. */
+  describe(): string[] {
+    const shared = this.sharedValues();
     return [
-      ...(this.byPower ? ["Rated " + this.power.describe(this.tags) + " at " + getUnitText(this.voltage, "V") + ", " + getUnitText(this.frequency, "Hz")] : []),
-      same ? values[0] + (this.tags.length ? " in each phase" : "") : values.map((v, i) => this.tags[i] + " " + v).join("   "),
+      ...(this.byPower ? ["Rated " + (this.power.describe() ?? "per phase") + " at " + getUnitText(this.voltage, "V") + ", " + getUnitText(this.frequency, "Hz")] : []),
+      ...(shared === null ? [] : [shared + (this.tags.length ? " in each phase" : "")]),
+    ];
+  }
+  phaseRows(): PhaseRow[] {
+    const { tags, branches } = this, rated = this.byPower ? this.power.phaseTexts() : [];
+    return [
+      ...(rated.length ? [{ label: "Rated", tags, values: rated }] : []),
+      ...(this.sharedValues() !== null ? [] : [0, 1, 2].filter((k) => branches.some((b) => this.parts(b)[k].value > 0)).map((k) => ({
+        label: this.parts(branches[0])[k].name, tags,
+        values: branches.map((b) => {
+          const { value, unit } = this.parts(b)[k];
+          return isOpenBranch(b) ? "open" : value > 0 ? getShortUnitText(value, unit) : "-";
+        }),
+      }))),
     ];
   }
 

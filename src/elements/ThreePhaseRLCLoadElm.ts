@@ -3,6 +3,7 @@ import { ThreePhaseLoadElm } from "./ThreePhaseLoadElm";
 import { RLCSpec } from "./RLCSpec";
 import { registerElement } from "./ElementRegistry";
 import { SeriesRLC } from "../core/SeriesRLC";
+import type { PhaseRow } from "../util/format";
 import type { Complex } from "../core/Complex";
 import type { SimulationManager } from "../core/SimulationManager";
 
@@ -67,6 +68,9 @@ export class ThreePhaseRLCLoadElm extends ThreePhaseLoadElm {
   }
   protected override describe(): string[] {
     return [this.title + ", series RLC", ...this.spec.describe()];
+  }
+  protected override givenRows(): PhaseRow[] {
+    return this.spec.phaseRows();
   }
 }
 

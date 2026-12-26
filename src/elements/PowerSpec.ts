@@ -141,6 +141,12 @@ export class PowerSpec {
     const second = getRatingText(this.reactivePowerValue, "var");
     return this.power === 0 && this.reactivePowerValue !== 0 ? [second] : [amount, second]; // a capacitor bank is just its kvar
   }
+  /** The same in one column of the info panel: "10.0000kW PF 0.9200". */
+  columnText(): string {
+    const amount = this.amountText();
+    return amount + (this.inputMode === "p-q" ? " " + getShortUnitText(this.reactivePowerValue, "var")
+      : " PF " + formatNumber(this.powerFactor) + (this.lagging || this.powerFactor === 1 ? "" : " lead"));
+  }
   describe(): string {
     const q = this.q, kind = q === 0 ? "resistive" : q > 0 ? "inductive" : "capacitive";
     return this.inputMode === "p-q"
@@ -241,8 +247,12 @@ export class ThreePhasePower {
     const { p, q } = this.sum;
     return [getRatingText(p, "W"), getRatingText(q, "var"), "per phase"];
   }
-  describe(tags: string[]): string {
-    return this.perPhase ? this.phases.map((spec, i) => tags[i] + " " + spec.describe()).join("   ") : this.total.describe() + " in total";
+  /** The total; null when each phase has its own power (see phaseTexts). */
+  describe(): string | null {
+    return this.perPhase ? null : this.total.describe() + " in total";
+  }
+  phaseTexts(): string[] {
+    return this.perPhase ? this.phases.map((spec) => spec.columnText()) : [];
   }
 
   dump(): number[] {

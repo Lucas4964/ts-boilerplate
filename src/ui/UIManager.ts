@@ -4,7 +4,7 @@ import { GridRenderer } from "./GridRenderer";
 import { SimElement } from "../elements/SimElement";
 import { VoltageElm } from "../elements/VoltageElm";
 import { isAtOperatingPoint, isUnsupplied } from "../elements/PowerBranch";
-import { getUnitText, formatPolar, formatRectangular } from "../util/format";
+import { PHASE_BAR, getUnitText, formatPolar, formatRectangular } from "../util/format";
 
 // Owns the canvas and the animation loop. The loop mirrors CircuitJS's
 // updateCircuit(): analyze (if dirty) -> stamp (if needed) -> run -> draw,
@@ -13,7 +13,7 @@ export class UIManager {
   private sim: Simulator;
   private dpr = 1;
   private grid = new GridRenderer();
-  private infoRows: HTMLDivElement[] = [];
+  private infoRows: { el: HTMLDivElement; text: string }[] = [];
   cssWidth = 0;
   cssHeight = 0;
   private canvasResized = false;
@@ -256,17 +256,39 @@ export class UIManager {
       if (fo > 0) lines.push("fo = " + getUnitText(fo, "Hz"));
     }
 
-    while (this.infoRows.length > lines.length) this.infoRows.pop()!.remove();
+    while (this.infoRows.length > lines.length) this.infoRows.pop()!.el.remove();
     for (let i = 0; i < lines.length; i++) {
       let row = this.infoRows[i];
       if (!row) {
-        row = document.createElement("div");
-        row.className = i === 0 ? "ip-title" : "ip-row";
-        this.infoRows.push(row);
-        panel.appendChild(row);
+        const el = document.createElement("div");
+        el.className = i === 0 ? "ip-title" : "ip-row";
+        this.infoRows.push(row = { el, text: "" });
+        panel.appendChild(el);
       }
-      if (row.textContent !== lines[i]) row.textContent = lines[i];
+      if (row.text !== lines[i]) this.setInfoRow(row, lines[i]);
     }
     if (panel.style.display !== "block") panel.style.display = "block";
+  }
+
+  /** A row with one value per phase becomes cells of fixed width with a rule between them:
+   *  in some fonts "∠" is wider than the other characters, which would bend the columns. */
+  private setInfoRow(row: { el: HTMLDivElement; text: string }, text: string): void {
+    const before = row.text === "" ? [] : row.text.split(PHASE_BAR), cells = text.split(PHASE_BAR);
+    row.text = text;
+    if (cells.length === 1) {
+      if (before.length > 1) row.el.className = "ip-row";
+      row.el.textContent = text;
+      return;
+    }
+    if (before.length !== cells.length) {
+      row.el.textContent = "";
+      row.el.className = "ip-row ip-phases";
+      for (const _ of cells) row.el.appendChild(document.createElement("span"));
+    }
+    cells.forEach((cell, i) => {
+      const el = row.el.children[i] as HTMLElement;
+      if (el.textContent !== cell) el.textContent = cell;
+      if (cell.length !== before[i]?.length || before.length !== cells.length) el.style.width = cell.length + "ch";
+    });
   }
 }

@@ -3,7 +3,8 @@ import { LoadElm } from "./LoadElm";
 import { Graphics } from "../ui/Graphics";
 import { Point, rotateAround } from "../geom/Point";
 import { Complex } from "../core/Complex";
-import { compactPolar, formatNumber, getShortUnitText, getUnitText, phaseRow } from "../util/format";
+import { compactPolar, getShortUnitText, getUnitText, phaseTable, powerFactorText } from "../util/format";
+import type { PhaseRow } from "../util/format";
 
 const GRID = 16;
 const LEAD = 22; // from a terminal to the body
@@ -32,6 +33,8 @@ export abstract class ThreePhaseLoadElm extends LoadElm {
   /** Up to three short lines with the values, drawn in the block. */
   protected abstract valueLabels(): string[];
   protected abstract describe(): string[];
+  /** What was typed for each phase, when they differ; it heads the table of the info panel. */
+  protected abstract givenRows(): PhaseRow[];
   /** Current of branch `i`, from its first end to its second. */
   protected abstract branchCurrent(i: number): number;
   protected abstract branchCurrentPhasor(i: number): Complex;
@@ -199,23 +202,32 @@ export abstract class ThreePhaseLoadElm extends LoadElm {
     const show = (v: number): string => getShortUnitText(v, "");
     return [
       ...this.describe(),
-      phaseRow("V", this.tags, this.tags.map((_, i) => show(this.branchVoltage(i)))),
-      phaseRow("I", this.lineTags, this.lineTags.map((_, n) => show(this.getPostCurrent(n)))),
+      ...phaseTable([
+        ...this.givenRows(),
+        { label: "V", tags: this.tags, values: this.tags.map((_, i) => show(this.branchVoltage(i))) },
+        { label: "I", tags: this.lineTags, values: this.lineTags.map((_, n) => show(this.getPostCurrent(n))) },
+      ]),
       "P = " + getUnitText(this.tags.reduce((p, _, i) => p + this.branchVoltage(i) * this.branchCurrent(i), 0), "W"),
       ...this.neutralNote(),
     ];
   }
   override getInfoPhasor(): string[] {
     const s = this.tags.map((_, i) => this.branchVoltagePhasor(i).mul(this.branchCurrentPhasor(i).conj()));
-    const total = s.reduce((a, b) => a.add(b), Complex.ZERO), size = total.abs();
+    const total = s.reduce((a, b) => a.add(b), Complex.ZERO);
+    // A pure L or C leaves a P of 1e-16 of its Q, which is rounding and not a reading in pW.
+    const clean = (part: number, whole: Complex): number => (Math.abs(part) < 1e-12 * whole.abs() ? 0 : part);
     return [
       ...this.describe(),
-      phaseRow("V", this.tags, this.tags.map((_, i) => compactPolar(this.branchVoltagePhasor(i)))),
-      phaseRow("I", this.lineTags, this.lineTags.map((_, n) => compactPolar(this.getPostCurrentPhasor(n)))),
-      phaseRow("P", this.tags, s.map((v) => getShortUnitText(v.re, "W"))),
-      phaseRow("Q", this.tags, s.map((v) => getShortUnitText(v.im, "var"))),
-      "Total: P = " + getUnitText(total.re, "W") + "   Q = " + getUnitText(total.im, "var") + "   S = " + getUnitText(size, "VA")
-        + "   PF = " + (size === 0 ? "undefined" : formatNumber(Math.abs(total.re) / size) + (total.im > 1e-9 * size ? " lag" : total.im < -1e-9 * size ? " lead" : "")),
+      ...phaseTable([
+        ...this.givenRows(),
+        { label: "V", tags: this.tags, values: this.tags.map((_, i) => compactPolar(this.branchVoltagePhasor(i))) },
+        { label: "I", tags: this.lineTags, values: this.lineTags.map((_, n) => compactPolar(this.getPostCurrentPhasor(n))) },
+        { label: "P", tags: this.tags, values: s.map((v) => getShortUnitText(clean(v.re, v), "W")) },
+        { label: "Q", tags: this.tags, values: s.map((v) => getShortUnitText(clean(v.im, v), "var")) },
+        { label: "PF", tags: this.tags, values: s.map((v) => powerFactorText(v, "-")) },
+      ]),
+      "Total: P = " + getUnitText(clean(total.re, total), "W") + "   Q = " + getUnitText(clean(total.im, total), "var") + "   S = " + getUnitText(total.abs(), "VA")
+        + "   PF = " + powerFactorText(total, "undefined"),
       ...this.neutralNote(),
     ];
   }

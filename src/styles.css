@@ -430,6 +430,24 @@ body {
   overflow-wrap: anywhere;
 }
 
+/* One value per phase: columns with a rule between them. A narrow panel scrolls
+   sideways instead of breaking the columns. */
+#infopanel .ip-phases {
+  display: flex;
+  white-space: pre;
+}
+
+#infopanel .ip-phases span {
+  flex: none;
+  box-sizing: content-box; /* the width set by UIManager is that of the text */
+  padding-right: 1.5ch;
+}
+
+#infopanel .ip-phases span + span {
+  padding-left: 1.5ch;
+  border-left: 1px solid #6e7681;
+}
+
 .display-settings {
   padding: 12px;
   min-width: 230px;

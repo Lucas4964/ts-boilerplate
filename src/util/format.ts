@@ -93,9 +93,22 @@ export function formatPolar(c: Complex, unit: string): string {
 export function compactPolar(c: Complex): string {
   return getShortUnitText(c.abs(), "") + "∠" + formatNumber(c.abs() < 1e-14 ? 0 : (c.arg() * 180) / Math.PI) + "°";
 }
-/** Monospace row "Lbl  A <val>   B <val>   C <val>" whose columns line up across rows. */
-export function phaseRow(label: string, tags: string[], values: string[]): string {
-  return label.padEnd(3) + values.map((v, i) => (tags[i] + " " + v).padEnd(20 + tags[i].length + 1)).join("").trimEnd();
+/** A quantity with one value per phase, for the info panel. */
+export interface PhaseRow { label: string; tags: string[]; values: string[] }
+/** Between two phases in a row; the panel draws it as a vertical rule. */
+export const PHASE_BAR = " │ ";
+/** The rows "V  A <val> │ B <val> │ C <val>" of one table, each column as wide as its widest value. */
+export function phaseTable(rows: PhaseRow[]): string[] {
+  const widest = (texts: (string | undefined)[], least: number): number => Math.max(least, ...texts.map((t) => t?.length ?? 0));
+  const label = widest(rows.map((r) => r.label), 0) + 2;
+  return rows.map((row) => row.label.padEnd(label) + row.values.map((value, i) =>
+    // Never narrower than an ordinary reading, or the columns would shake while a transient runs.
+    row.tags[i].padEnd(widest(rows.map((r) => r.tags[i]), 0)) + " " + value.padEnd(widest(rows.map((r) => r.values[i]), 10))).join(PHASE_BAR));
+}
+/** Power factor of a complex power, with its kind: "0.9200 lag". */
+export function powerFactorText(s: Complex, none: string): string {
+  const size = s.abs();
+  return size === 0 ? none : formatNumber(Math.abs(s.re) / size) + (s.im > 1e-9 * size ? " lag" : s.im < -1e-9 * size ? " lead" : "");
 }
 
 /** Rectangular form, preserving signed components but suppressing displayed negative zero. */

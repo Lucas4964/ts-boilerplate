@@ -3,7 +3,8 @@ import { Graphics } from "../ui/Graphics";
 import { Point } from "../geom/Point";
 import { EditInfo } from "./EditInfo";
 import { registerElement } from "./ElementRegistry";
-import { getShortUnitText, formatNumber } from "../util/format";
+import { compactPolar, getShortUnitText, formatNumber, phaseTable } from "../util/format";
+import type { PhaseRow } from "../util/format";
 import { Complex } from "../core/Complex";
 import type { SimulationManager } from "../core/SimulationManager";
 import { NAMEPLATE_FIELDS, dumpNameplate, loadNameplate, nameplateInfo, nameplateLabels, nameplateProblem, windingsFromNameplate }
@@ -566,45 +567,22 @@ export class ThreePhaseTransformerElm extends SimElement {
 
   // --- info panel: every phase, grouped by side ------------------------------
 
-  /** Magnitude using display preferences; the row label supplies V or I. */
-  private fmt(x: number): string {
-    return getShortUnitText(x, "");
-  }
-  /** Compact polar "mag∠deg°" (no unit) so three phases fit on one line. */
-  private polar(c: Complex): string {
-    const deg = formatNumber(c.abs() < 1e-14 ? 0 : (c.arg() * 180) / Math.PI);
-    return this.fmt(c.abs()) + "∠" + deg + "°";
-  }
-  // Monospace row: "Lbl  A <val>   B <val>   C <val>" with padded cells so the
-  // A/B/C columns line up across the four rows (panel font is monospace).
-  private phaseRow(label: string, vals: string[]): string {
-    const tag = ["A", "B", "C"];
-    const cells = vals.map((v, i) => (tag[i] + " " + v).padEnd(22));
-    return label.padEnd(3) + cells.join("");
+  /** Voltage and line current of each terminal, the primary first. */
+  private terminalRows(v: (i: number) => string, a: (i: number) => string): string[] {
+    const row = (label: string, value: (i: number) => string, first: number): PhaseRow =>
+      ({ label, tags: ["A", "B", "C"], values: [0, 1, 2].map((i) => value(first + i)) });
+    return phaseTable([row("Vp", v, 0), row("Vs", v, 3), row("Ip", a, 0), row("Is", a, 3)]);
   }
 
   override getInfo(): string[] {
-    const v = (i: number): string => this.fmt(this.volts[i]);
-    const a = (i: number): string => this.fmt(this.lineCurrent(i));
-    return [
-      ...this.describe(),
-      this.phaseRow("Vp", [v(0), v(1), v(2)]),
-      this.phaseRow("Vs", [v(3), v(4), v(5)]),
-      this.phaseRow("Ip", [a(0), a(1), a(2)]),
-      this.phaseRow("Is", [a(3), a(4), a(5)]),
-    ];
+    return [...this.describe(), ...this.terminalRows((i) => getShortUnitText(this.volts[i], ""), (i) => getShortUnitText(this.lineCurrent(i), ""))];
   }
 
   override getInfoPhasor(): string[] {
     const loading = this.getLoading();
-    const v = (i: number): string => this.polar(this.voltsPhasor[i]);
-    const a = (i: number): string => this.polar(this.lineCurrentPhasor(i));
     return [
       ...this.describe(),
-      this.phaseRow("Vp", [v(0), v(1), v(2)]),
-      this.phaseRow("Vs", [v(3), v(4), v(5)]),
-      this.phaseRow("Ip", [a(0), a(1), a(2)]),
-      this.phaseRow("Is", [a(3), a(4), a(5)]),
+      ...this.terminalRows((i) => compactPolar(this.voltsPhasor[i]), (i) => compactPolar(this.lineCurrentPhasor(i))),
       ...(loading === null ? [] : ["Loading = " + formatNumber(loading * 100) + " % of rated current"]),
     ];
   }

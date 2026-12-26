@@ -158,6 +158,10 @@ opens the branch. The three-phase blocks have one branch per phase, all equal or
   an L and a C together become the single reactance they leave.
 - An L and a C that cancel exactly, without R, are refused in phasor mode with a message.
 
+The panel of a three-phase load shows **one column per phase**, separated by vertical rules:
+what was typed for each phase, V, I, P, Q and the **power factor** (`lag` or `lead`), so that an
+unbalanced load can be checked phase by phase. The totals are in the line below.
+
 A constant-power load that **no source reaches** (still to be wired, connected at one end only,
 or on a dead part of the circuit) takes no power and does not disturb the solution of the
 rest. The status bar counts these loads, and each one says so in its panel.

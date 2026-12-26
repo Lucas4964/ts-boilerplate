@@ -5,6 +5,8 @@ import { PowerBranch } from "./PowerBranch";
 import type { ConstantPowerLoad } from "./PowerBranch";
 import { ThreePhasePower } from "./PowerSpec";
 import { registerElement } from "./ElementRegistry";
+import { phaseTable } from "../util/format";
+import type { PhaseRow } from "../util/format";
 import type { Complex } from "../core/Complex";
 import type { SimulationManager } from "../core/SimulationManager";
 
@@ -65,10 +67,15 @@ export class ThreePhasePowerLoadElm extends ThreePhaseLoadElm implements Constan
     return this.power.labels();
   }
   protected override describe(): string[] {
-    return [this.title + ", constant power", "Target: " + this.power.describe(this.tags)];
+    const total = this.power.describe();
+    return [this.title + ", constant power", ...(total === null ? [] : ["Target: " + total])];
+  }
+  protected override givenRows(): PhaseRow[] {
+    const values = this.power.phaseTexts();
+    return values.length ? [{ label: "Target", tags: this.tags, values }] : [];
   }
   override getInfo(): string[] {
-    return [...this.describe(), "Phasor mode only — open circuit in transient"];
+    return [...this.describe(), ...phaseTable(this.givenRows()), "Phasor mode only — open circuit in transient"];
   }
   override getInfoPhasor(): string[] {
     const problems = PowerBranch.warnings(this.powerBranches, this.tags);

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { GridRenderer } from "../src/ui/GridRenderer";
 import type { GridViewport } from "../src/ui/GridRenderer";
 import { UIManager } from "../src/ui/UIManager";
-import { DEFAULT_DISPLAY_SETTINGS, setDisplaySettings } from "../src/util/format";
+import { DEFAULT_DISPLAY_SETTINGS, phaseTable, setDisplaySettings } from "../src/util/format";
 import { ACVoltageElm } from "../src/elements/ACVoltageElm";
 
 function withGlobals(values: Record<string, unknown>, action: () => void): void {
@@ -123,11 +123,11 @@ function panelHarness() {
     className = "";
     children: Node[] = [];
     parent: Node | null = null;
-    style = new Proxy({ display: "", bottom: "" }, {
-      set(target, key: "display" | "bottom", value) { mutations++; target[key] = value; return true; },
+    style = new Proxy({ display: "", bottom: "", width: "" }, {
+      set(target, key: "display" | "bottom" | "width", value) { mutations++; target[key] = value; return true; },
     });
     get textContent() { return this.text; }
-    set textContent(value) { mutations++; this.text = value; }
+    set textContent(value) { mutations++; this.text = value; this.children = []; }
     get offsetHeight() { heightReads++; return height; }
     appendChild(row: Node) { mutations++; this.children.push(row); row.parent = this; }
     remove() { mutations++; this.parent!.children = this.parent!.children.filter(row => row !== this); this.parent = null; }
@@ -201,6 +201,34 @@ test("info panel reuses rows and makes no DOM writes or layout reads for unchang
     assert.equal(h.sim.infopanelEl.style.display, "block");
     assert.equal(h.sim.infopanelEl.children[0], originalRows[0]);
     setDisplaySettings(DEFAULT_DISPLAY_SETTINGS, false);
+  });
+});
+
+test("a row with one value per phase becomes cells, and only what changes is written", () => {
+  const h = panelHarness();
+  withGlobals({ document: h.document }, () => {
+    const ui: any = new UIManager(h.sim), tags = ["A", "B", "C"];
+    const show = (...values: string[]): any => {
+      h.setLines(["3φ Wye Load", ...phaseTable([{ label: "V", tags, values }])]);
+      h.resetMutations();
+      ui.updateInfobar();
+      return h.sim.infopanelEl.children[1];
+    };
+    const row = show("127.0000∠0.0000°", "127.0000∠-120.0000°", "9.0000");
+    assert.equal(row.className, "ip-row ip-phases");
+    assert.deepEqual(row.children.map((c: any) => c.textContent), ["V  A 127.0000∠0.0000°", "B 127.0000∠-120.0000°", "C 9.0000    "]);
+    assert.deepEqual(row.children.map((c: any) => c.style.width), ["21ch", "21ch", "12ch"]);
+    const cells = [...row.children];
+    show("127.0000∠0.0000°", "127.0000∠-120.0000°", "9.0000");
+    assert.equal(h.mutations, 0);
+    show("127.0000∠0.0000°", "126.0000∠-120.0000°", "9.0000");
+    assert.equal(h.mutations, 1);
+    assert.deepEqual(row.children, cells);
+    // The same row then holds plain text, and cells again.
+    h.setLines(["Resistor", "R = 1 Ω"]);
+    ui.updateInfobar();
+    assert.deepEqual([row.className, row.textContent, row.children.length], ["ip-row", "R = 1 Ω", 0]);
+    assert.equal(show("1", "2", "3").children.length, 3);
   });
 });
 
